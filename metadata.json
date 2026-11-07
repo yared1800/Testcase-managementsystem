@@ -1,0 +1,6 @@
+{
+  "name": "TestTrack",
+  "description": "Manual QA Test Management System for M-Pesa Consumer & Merchant USSD and App channels",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
