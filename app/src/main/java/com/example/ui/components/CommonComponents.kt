@@ -130,6 +130,7 @@ fun StatusBadge(status: ExecutionStatus, modifier: Modifier = Modifier) {
         ExecutionStatus.PASSED -> Triple(StatusPassedBg, StatusPassed, Icons.Default.CheckCircle)
         ExecutionStatus.FAILED -> Triple(StatusFailedBg, StatusFailed, Icons.Default.Warning)
         ExecutionStatus.BLOCKED -> Triple(StatusBlockedBg, StatusBlocked, Icons.Default.WarningAmber)
+        ExecutionStatus.NA -> Triple(Color(0xFFF1F5F9), Color(0xFF64748B), Icons.Default.HourglassEmpty)
         ExecutionStatus.RETEST -> Triple(StatusRetestBg, StatusRetest, Icons.Default.Refresh)
         ExecutionStatus.UNTESTED -> Triple(StatusUntestedBg, StatusUntested, Icons.Default.HourglassEmpty)
     }

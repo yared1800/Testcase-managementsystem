@@ -81,8 +81,8 @@ fun AuthScreen(
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Login, 1: Signup
 
     // Login state
-    var loginEmail by remember { mutableStateOf("fmuthoni@mpesa.qa") }
-    var loginPassword by remember { mutableStateOf("123456") }
+    var loginEmail by remember { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
 
     // Signup state
@@ -251,50 +251,26 @@ fun AuthScreen(
                                 Text("Sign In to TestTrack", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
 
-                            Spacer(modifier = Modifier.height(20.dp))
-                            Divider(color = MaterialTheme.colorScheme.surfaceVariant)
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Text(
-                                text = "Quick Fill QA Profile (Demo Accounts):",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            // Demo login shortcuts
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                DemoUserPill(
-                                    name = "Faith Muthoni",
-                                    role = "QA Engineer",
-                                    email = "fmuthoni@mpesa.qa",
-                                    onClick = {
-                                        loginEmail = "fmuthoni@mpesa.qa"
-                                        loginPassword = "123456"
-                                        viewModel.login("fmuthoni@mpesa.qa", "123456")
-                                    }
-                                )
-                                DemoUserPill(
-                                    name = "Brian Otieno",
-                                    role = "QA Lead (Channels)",
-                                    email = "botieno@mpesa.qa",
-                                    onClick = {
-                                        loginEmail = "botieno@mpesa.qa"
-                                        loginPassword = "123456"
-                                        viewModel.login("botieno@mpesa.qa", "123456")
-                                    }
-                                )
-                                DemoUserPill(
-                                    name = "Sarah Wanjiku",
-                                    role = "Test Manager",
-                                    email = "swanjiku@mpesa.qa",
-                                    onClick = {
-                                        loginEmail = "swanjiku@mpesa.qa"
-                                        loginPassword = "123456"
-                                        viewModel.login("swanjiku@mpesa.qa", "123456")
-                                    }
-                                )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "Registered Access Only",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = "Only registered customers and engineers are authorized to sign in. If you don't have an account, click the 'Register' tab above.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         } else {
                             // TAB 1: SIGN UP
@@ -392,43 +368,6 @@ fun AuthScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun DemoUserPill(
-    name: String,
-    role: String,
-    email: String,
-    onClick: () -> Unit
-) {
-    OutlinedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() },
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(MpesaGreen.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = name.take(1), fontWeight = FontWeight.Bold, color = MpesaGreen, fontSize = 12.sp)
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = name, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Text(text = "$role ($email)", fontSize = 10.sp, color = Color.Gray)
-            }
-            Text(text = "Tap to login", fontSize = 10.sp, color = MpesaGreen, fontWeight = FontWeight.SemiBold)
         }
     }
 }

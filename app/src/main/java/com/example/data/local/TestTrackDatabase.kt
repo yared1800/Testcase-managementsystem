@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
         TestExecutionEntity::class,
         DefectEntity::class
     ],
-    version = 1,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -79,36 +79,16 @@ abstract class TestTrackDatabase : RoomDatabase() {
 }
 
 suspend fun populateInitialMpesaData(dao: TestTrackDao) {
-    // 1. Initial QA Users
-    val user1 = QaUserEntity(
-        name = "Faith Muthoni",
-        email = "fmuthoni@mpesa.qa",
-        role = UserRole.QA_ENGINEER,
-        department = "Consumer & Merchant Channels QA"
-    )
-    val user2 = QaUserEntity(
-        name = "Brian Otieno",
-        email = "botieno@mpesa.qa",
-        role = UserRole.QA_LEAD,
-        department = "Digital Channels & Telecom QA"
-    )
-    val user3 = QaUserEntity(
-        name = "Sarah Wanjiku",
-        email = "swanjiku@mpesa.qa",
-        role = UserRole.TEST_MANAGER,
-        department = "Core FinTech Quality Engineering"
-    )
-    dao.insertUser(user1)
-    dao.insertUser(user2)
-    dao.insertUser(user3)
-
-    // 2. Initial Projects
+    // 1. Initial Projects (Users will register their own accounts)
     val proj1Id = dao.insertProject(
         ProjectEntity(
             name = "M-Pesa Core Channels 2026",
             code = "MPESA-CHANNELS",
             description = "Dual-platform regression and functional testing across Consumer and Merchant USSD & App interfaces",
-            targetRelease = "v4.14.0-PROD"
+            targetRelease = "v4.14.0-PROD",
+            status = "In Testing",
+            channel = "Consumer & Merchant (USSD & App)",
+            createdBy = "admin@mpesa.qa"
         )
     )
     val proj2Id = dao.insertProject(
@@ -116,7 +96,10 @@ suspend fun populateInitialMpesaData(dao: TestTrackDao) {
             name = "Lipa Na M-Pesa Merchant Modernization",
             code = "LIPA-MERCHANT",
             description = "Merchant Paybill/Till management, instant refunds, settlement APIs, and Business App testing",
-            targetRelease = "v2.8.0-RC1"
+            targetRelease = "v2.8.0-RC1",
+            status = "Active",
+            channel = "Merchant Platform (USSD *234# & Business App)",
+            createdBy = "merchant.lead@mpesa.qa"
         )
     )
     val proj3Id = dao.insertProject(
@@ -124,7 +107,21 @@ suspend fun populateInitialMpesaData(dao: TestTrackDao) {
             name = "Airtime & Data Bundles Purchase",
             code = "BUNDLE-AIRTIME",
             description = "Airtime top-up, Tunukiwa internet bundles, and Bonga reward points redemption for Self and Gift",
-            targetRelease = "v3.2.0-GA"
+            targetRelease = "v3.2.0-GA",
+            status = "Completed",
+            channel = "Consumer Platform (*334# & Consumer App)",
+            createdBy = "bundles.qa@mpesa.qa"
+        )
+    )
+    val proj4Id = dao.insertProject(
+        ProjectEntity(
+            name = "M-Pesa Global Remittance Integration",
+            code = "GLOBAL-REMIT",
+            description = "Cross-border remittance with Western Union & MoneyGram API compliance",
+            targetRelease = "v1.5.0-HOLD",
+            status = "On Hold",
+            channel = "Consumer Platform (*334# & App)",
+            createdBy = "admin@mpesa.qa"
         )
     )
 
@@ -345,80 +342,93 @@ suspend fun populateInitialMpesaData(dao: TestTrackDao) {
     )
 
     // BUNDLE & AIRTIME TEST CASES (Demonstrating Account Type & Purchase Type)
-    val tc9 = dao.insertTestCase(
-        TestCaseEntity(
-            customId = "TC-BDL-01",
-            projectId = proj3Id,
-            suiteId = suiteBundleId,
-            title = "Purchase Tunukiwa 5GB Data Bundle for Self via Main Account (*334#)",
-            description = "Verify subscriber purchases internet bundle using funds from primary M-Pesa balance on USSD *334#",
-            preconditions = "Subscriber balance >= KES 500, active Safaricom line",
-            platform = PlatformType.CONSUMER,
-            channel = ChannelType.CONSUMER_USSD,
-            priority = Priority.HIGH,
-            testType = TestType.FUNCTIONAL,
-            accountType = "Main Account",
-            purchaseType = "Self",
-            status = ExecutionStatus.PASSED,
-            remark = "KES 500 deducted from Main Account; 5GB bundle allocated in 2 seconds",
-            steps = listOf(
-                TestStep(1, "Dial *334# -> Option 5 Airtime & Bundles", "Bundles menu displays: 1. Buy for My Number 2. Buy for Other Number"),
-                TestStep(2, "Select 1 (Buy for My Number) -> 2 (Tunukiwa Data) -> Select 5GB @ KES 500", "Displays payment account selection: 1. M-Pesa Main Account 2. Fuliza 3. Bonga Points"),
-                TestStep(3, "Select 1 (Main Account) and enter PIN", "Hakikisha SMS confirms KES 500 deducted and 5GB data active for 7 days")
-            ),
-            createdBy = "Faith Muthoni"
-        )
+    // 4b. Seed exact 17 Test Case Rows matching Image 1 under proj3Id (Airtime & Bundles)
+    val selfBundles = listOf(
+        "Daily 120MB + 120MB",
+        "Daily 360MB + 360MB",
+        "Daily 780MB + 780MB",
+        "Daily 1.2GB + 1.2GB",
+        "Daily 1.8GB + 1.8GB",
+        "Daily 3.6GB + 3.6GB",
+        "Daily 4.8GB + 4.8GB",
+        "Purchase SMS"
     )
+    var bundleCaseId = 1
+    for (res in selfBundles) {
+        val idStr = (bundleCaseId++).toString()
+        dao.insertTestCase(
+            TestCaseEntity(
+                customId = idStr,
+                projectId = proj3Id,
+                suiteId = suiteBundleId,
+                title = "Purchase $res for Self via main Account",
+                description = "Verify subscriber purchases $res internet bundle using primary balance via M-Pesa App and USSD",
+                preconditions = "Subscriber balance >= KES 500, active Safaricom line",
+                platform = PlatformType.CONSUMER,
+                channel = ChannelType.CONSUMER_APP,
+                priority = Priority.HIGH,
+                testType = TestType.FUNCTIONAL,
+                accountType = "main Account",
+                purchaseType = "Self",
+                location = "Safaricom SIM 1",
+                resource = res,
+                ussdStatus = ExecutionStatus.NA,
+                appStatus = ExecutionStatus.PASSED,
+                status = ExecutionStatus.PASSED,
+                remark = "Quota provisioned within 2s, confirmation SMS received",
+                steps = listOf(
+                    TestStep(1, "Open Consumer App / Dial *334# -> Bundles", "Bundles catalog displayed"),
+                    TestStep(2, "Select $res for Self", "Checkout confirms main Account billing"),
+                    TestStep(3, "Enter PIN & authorize", "Receipt generated with confirmation code")
+                ),
+                createdBy = "bundles.qa@mpesa.qa"
+            )
+        )
+    }
 
-    val tc10 = dao.insertTestCase(
-        TestCaseEntity(
-            customId = "TC-BDL-02",
-            projectId = proj3Id,
-            suiteId = suiteBundleId,
-            title = "Gift 2GB Data Bundle to Friend via Reward Account (Bonga Points)",
-            description = "Verify user redeems accumulated Bonga reward loyalty points to gift internet data to another subscriber",
-            preconditions = "Subscriber has at least 2,000 active Bonga reward points",
-            platform = PlatformType.CONSUMER,
-            channel = ChannelType.CONSUMER_USSD,
-            priority = Priority.HIGH,
-            testType = TestType.FUNCTIONAL,
-            accountType = "Reward Account (Bonga)",
-            purchaseType = "Gift to Other",
-            status = ExecutionStatus.PASSED,
-            remark = "2,000 Bonga points debited; recipient 0722000111 received 2GB bundle with gift notification SMS",
-            steps = listOf(
-                TestStep(1, "Dial *334# -> Airtime & Bundles -> Option 2 (Buy for Other Number)", "Prompts for recipient mobile number"),
-                TestStep(2, "Enter recipient 0722000111 and choose 2GB 48hr Gift Bundle", "Prompts for payment source: 1. Main Account 2. Reward Account (Bonga Points)"),
-                TestStep(3, "Select 2 (Reward Account) and authenticate with PIN", "System redeems 2,000 points and sends gift notification SMS to both sender and recipient")
-            ),
-            createdBy = "Faith Muthoni"
-        )
+    // Rows 9-17 from Image 1 (Gift purchases with fails on 3.6GB & 4.8GB)
+    val giftBundles = listOf(
+        Pair("Daily 120MB + 120MB", ExecutionStatus.PASSED),
+        Pair("Daily 360MB + 360MB", ExecutionStatus.PASSED),
+        Pair("Daily 780MB + 780MB", ExecutionStatus.PASSED),
+        Pair("Daily 1.2GB + 1.2GB", ExecutionStatus.PASSED),
+        Pair("Daily 1.8GB + 1.8GB", ExecutionStatus.PASSED),
+        Pair("Daily 3.6GB + 3.6GB", ExecutionStatus.FAILED), // Fail in Image 1
+        Pair("Daily 4.8GB + 4.8GB", ExecutionStatus.FAILED), // Fail in Image 1
+        Pair("Part A Purchase SMS", ExecutionStatus.PASSED),
+        Pair("Part B SMS", ExecutionStatus.PASSED)
     )
-
-    val tc11 = dao.insertTestCase(
-        TestCaseEntity(
-            customId = "TC-BDL-03",
-            projectId = proj3Id,
-            suiteId = suiteBundleId,
-            title = "Monthly Postpay All-In-One Voice & Data Bundle on Consumer App",
-            description = "Verify one-tap bundle checkout on M-Pesa app with biometric authorization",
-            preconditions = "Consumer App v4.14 installed, Biometric security active",
-            platform = PlatformType.CONSUMER,
-            channel = ChannelType.CONSUMER_APP,
-            priority = Priority.MEDIUM,
-            testType = TestType.SMOKE,
-            accountType = "Main Account",
-            purchaseType = "Self",
-            status = ExecutionStatus.PASSED,
-            remark = "App auto-selected Main Account; 30-day recurring bundle activated",
-            steps = listOf(
-                TestStep(1, "Open Consumer App -> Services -> Bundles & Airtime", "Visual bundle catalog loads with dynamic pricing"),
-                TestStep(2, "Select Monthly 30GB + 400 Mins @ KES 2,500 (For My Number)", "Checkout sheet displays Main Account balance and Biometric prompt"),
-                TestStep(3, "Authenticate with Fingerprint", "Receipt screen displays green checkmark, balance updated instantly")
-            ),
-            createdBy = "Brian Otieno"
+    for ((res, appSt) in giftBundles) {
+        val idStr = (bundleCaseId++).toString()
+        dao.insertTestCase(
+            TestCaseEntity(
+                customId = idStr,
+                projectId = proj3Id,
+                suiteId = suiteBundleId,
+                title = "Gift $res to Other via main Account",
+                description = "Verify user gifts $res data bundle to another subscriber from main Account",
+                preconditions = "Active SIM 1, sufficient wallet balance for recipient gifting",
+                platform = PlatformType.CONSUMER,
+                channel = ChannelType.CONSUMER_APP,
+                priority = Priority.HIGH,
+                testType = TestType.FUNCTIONAL,
+                accountType = "main Account",
+                purchaseType = "Gift",
+                location = "Safaricom SIM 1",
+                resource = res,
+                ussdStatus = ExecutionStatus.NA,
+                appStatus = appSt,
+                status = if (appSt == ExecutionStatus.FAILED) ExecutionStatus.FAILED else ExecutionStatus.PASSED,
+                remark = if (appSt == ExecutionStatus.FAILED) "API timeout 504 received on gift bundle provisioning" else "Gift SMS delivered to both A & B parties",
+                steps = listOf(
+                    TestStep(1, "Select Gift to Other Number", "Recipient prompt displayed"),
+                    TestStep(2, "Choose quota: $res", "Cost deducted from main Account"),
+                    TestStep(3, "Authorize via PIN", if (appSt == ExecutionStatus.FAILED) "Timeout error" else "Success SMS")
+                ),
+                createdBy = "bundles.qa@mpesa.qa"
+            )
         )
-    )
+    }
 
     // 5. Initial Test Run for Project 1
     val runId = dao.insertTestRun(

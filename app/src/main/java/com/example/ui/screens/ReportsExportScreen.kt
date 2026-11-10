@@ -57,6 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ChannelType
 import com.example.ui.TestTrackViewModel
 import com.example.ui.components.ChannelBadge
+import com.example.ui.components.QAReportingDiagramView
+import com.example.ui.components.QAReportingMetrics
 import com.example.ui.theme.MpesaGreen
 import com.example.ui.theme.StatusFailed
 import com.example.ui.theme.StatusPassed
@@ -69,7 +71,11 @@ fun ReportsExportScreen(
     val context = LocalContext.current
     val summary by viewModel.dashboardSummary.collectAsStateWithLifecycle()
     val exportNotice by viewModel.exportNotice.collectAsStateWithLifecycle()
+    val allTestCases by viewModel.testCases.collectAsStateWithLifecycle()
     val reportText = remember(summary) { viewModel.generateExecutiveSignOffReport() }
+    val reportingMetrics = remember(allTestCases) {
+        QAReportingMetrics.fromTestCases(allTestCases)
+    }
 
     var previewExportData by remember { mutableStateOf<String?>(null) }
     var previewExportTitle by remember { mutableStateOf("") }
@@ -81,6 +87,14 @@ fun ReportsExportScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Hero QA Reporting Diagrams from Image 2
+        item {
+            QAReportingDiagramView(
+                metrics = reportingMetrics,
+                projectName = "Enterprise QA Sign-Off Audit"
+            )
+        }
+
         // Notification Banner
         exportNotice?.let { msg ->
             item {

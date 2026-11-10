@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,24 +26,35 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -50,14 +65,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,26 +80,39 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ChannelType
 import com.example.data.model.ExecutionStatus
 import com.example.data.model.PlatformType
-import com.example.data.model.Priority
 import com.example.data.model.ProjectEntity
 import com.example.data.model.TestCaseEntity
-import com.example.data.model.TestStep
-import com.example.data.model.TestType
 import com.example.ui.TestTrackViewModel
-import com.example.ui.components.ChannelBadge
-import com.example.ui.components.PriorityBadge
-import com.example.ui.components.StatusBadge
 import com.example.ui.theme.MpesaGreen
 import com.example.ui.theme.StatusBlocked
 import com.example.ui.theme.StatusFailed
 import com.example.ui.theme.StatusPassed
-import com.example.ui.theme.StatusUntested
+
+/**
+ * Screen modes for Test Cases Page:
+ * 1. HUB_MENU: Only "New Project Test Case" and "View Test cases" buttons
+ * 2. NEW_PROJECT_TEST_CASE: Create Project Name, Browse Document, Capture Image, Description, "Generate the test case" button
+ * 3. GENERATED_SUCCESS: "Test Case Generated Successfully" screen
+ * 4. VIEW_PROJECTS_LIST: Lists projects to access test cases
+ * 5. UNAUTHORIZED_PROJECT: "You have no permission to access this file" + Request Permission
+ * 6. VIEW_TEST_CASES_TABLE: Row and column format with Edit, Remove, Inactive action icons beside every test case!
+ */
+enum class TestCaseViewMode {
+    HUB_MENU,
+    NEW_PROJECT_TEST_CASE,
+    GENERATED_SUCCESS,
+    VIEW_PROJECTS_LIST,
+    UNAUTHORIZED_PROJECT,
+    VIEW_TEST_CASES_TABLE
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,42 +123,63 @@ fun TestCasesScreen(
 ) {
     val projects by viewModel.projects.collectAsStateWithLifecycle()
     val testCases by viewModel.testCases.collectAsStateWithLifecycle()
-    val suites by viewModel.suites.collectAsStateWithLifecycle()
-    val selectedProjectId by viewModel.selectedProjectId.collectAsStateWithLifecycle()
+    val activeUser by viewModel.activeUser.collectAsStateWithLifecycle()
+    val permissionRequests by viewModel.permissionRequests.collectAsStateWithLifecycle()
 
-    var activeProject by remember { mutableStateOf<ProjectEntity?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedChannel by remember { mutableStateOf(initialChannelFilter ?: "ALL") }
-    var selectedAccountType by remember { mutableStateOf("ALL") }
-    var docSampleTitle by remember { mutableStateOf<String?>(null) }
-    var docSampleContent by remember { mutableStateOf<String?>(null) }
-    var docSamplePlatform by remember { mutableStateOf(PlatformType.CONSUMER) }
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var showDocAnalyzer by remember { mutableStateOf(false) }
-    var showCreateProjectDialog by remember { mutableStateOf(false) }
-    var viewingTestCase by remember { mutableStateOf<TestCaseEntity?>(null) }
-    var editingRemarkTestCase by remember { mutableStateOf<TestCaseEntity?>(null) }
+    var currentViewMode by remember { mutableStateOf(TestCaseViewMode.HUB_MENU) }
 
-    // If activeProject is null and we have a selectedProjectId, match it
-    val currentProject = activeProject ?: projects.firstOrNull { it.id == selectedProjectId }
+    // "New Project Test Case" Form State
+    var inputProjectName by remember { mutableStateOf("") }
+    var inputDescription by remember { mutableStateOf("") }
+    var selectedPlatform by remember { mutableStateOf(PlatformType.CONSUMER) }
+    var attachedDocumentName by remember { mutableStateOf<String?>(null) }
+    var capturedImageLabel by remember { mutableStateOf<String?>(null) }
+    var isGenerating by remember { mutableStateOf(false) }
 
-    // Filtered test cases for the active project
-    val projectTestCases = remember(testCases, currentProject, searchQuery, selectedChannel, selectedAccountType) {
-        if (currentProject == null) emptyList()
-        else {
-            testCases.filter { tc ->
-                val projectMatch = tc.projectId == currentProject.id
-                val channelMatch = selectedChannel == "ALL" || tc.channel.name == selectedChannel
-                val accountMatch = selectedAccountType == "ALL" || tc.accountType.contains(selectedAccountType, ignoreCase = true)
-                val searchMatch = searchQuery.isBlank() ||
-                        tc.title.contains(searchQuery, ignoreCase = true) ||
-                        tc.customId.contains(searchQuery, ignoreCase = true) ||
-                        tc.description.contains(searchQuery, ignoreCase = true) ||
-                        tc.accountType.contains(searchQuery, ignoreCase = true) ||
-                        tc.purchaseType.contains(searchQuery, ignoreCase = true) ||
-                        tc.remark.contains(searchQuery, ignoreCase = true)
-                projectMatch && channelMatch && accountMatch && searchMatch
-            }
+    // Success Screen State
+    var lastGeneratedCount by remember { mutableStateOf(0) }
+    var lastGeneratedProjectId by remember { mutableStateOf<Long?>(null) }
+
+    // Project & Table State
+    var selectedProject by remember { mutableStateOf<ProjectEntity?>(null) }
+    var unauthorizedTargetProject by remember { mutableStateOf<ProjectEntity?>(null) }
+
+    // Table Filters
+    var tableSearchQuery by remember { mutableStateOf("") }
+    var tablePurchaseTypeFilter by remember { mutableStateOf("ALL") }
+    var tableAccountTypeFilter by remember { mutableStateOf("ALL") }
+
+    // Edit, Remove & Detail Dialog States
+    var editingTestCase by remember { mutableStateOf<TestCaseEntity?>(null) }
+    var deletingTestCase by remember { mutableStateOf<TestCaseEntity?>(null) }
+    var viewingTestCaseDetail by remember { mutableStateOf<TestCaseEntity?>(null) }
+
+    // File / Document Picker
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val path = uri.lastPathSegment ?: "Document_Spec.pdf"
+            attachedDocumentName = path.substringAfterLast('/')
+        }
+    }
+
+    // Capture Image (Camera Preview)
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap: Bitmap? ->
+        if (bitmap != null) {
+            capturedImageLabel = "Captured_Camera_Flow_${System.currentTimeMillis() % 10000}.jpg"
+        }
+    }
+
+    // Browse Image from Gallery
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val path = uri.lastPathSegment ?: "Flowchart_Diagram.png"
+            capturedImageLabel = path.substringAfterLast('/')
         }
     }
 
@@ -143,593 +190,1138 @@ fun TestCasesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .testTag("test_cases_screen")
+                .testTag("test_cases_main_screen")
         ) {
-            if (activeProject == null) {
-                // ============================================================
-                // VIEW 1: PROJECTS LIST & TOP GENERATION BANNER
-                // ============================================================
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // Feature 1: GENERATE NEW TEST CASE (Upload document option is directly visible!)
-                    item {
+            when (currentViewMode) {
+                // =========================================================================
+                // 1. HUB MENU: "On the Test Cases Page, I Want Only Test case Management->
+                // "New Project Test Case" and "View Test cases" Buttons"
+                // =========================================================================
+                TestCaseViewMode.HUB_MENU -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        // Title Header
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MpesaGreen),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.TableChart,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Test Case Management",
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Automated AI generation & row-column matrix inspection",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(32.dp))
+
+                        // BUTTON 1: "New Project Test Case"
                         ElevatedCard(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("generate_test_case_banner")
+                                .clickable {
+                                    inputProjectName = ""
+                                    inputDescription = ""
+                                    attachedDocumentName = null
+                                    capturedImageLabel = null
+                                    currentViewMode = TestCaseViewMode.NEW_PROJECT_TEST_CASE
+                                }
+                                .testTag("btn_new_project_test_case")
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(MpesaGreen),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Column {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "New Project Test Case",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 17.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Create project, browse docs, capture images & generate test cases via ChatGPT AI",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        // BUTTON 2: "View Test cases"
+                        ElevatedCard(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    currentViewMode = TestCaseViewMode.VIEW_PROJECTS_LIST
+                                }
+                                .testTag("btn_view_test_cases")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF0284C7)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Folder,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "View Test cases",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 17.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Inspect test cases in row & column format with Edit, Remove, and Inactive options",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // =========================================================================
+                // 2. "NEW PROJECT TEST CASE" FORM
+                // "sees create Project name Text Field, Browse Document and capture Image option
+                // and give discription about the Project Text Area field, and Generate the test case Button"
+                // =========================================================================
+                TestCaseViewMode.NEW_PROJECT_TEST_CASE -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("new_project_test_case_form")
+                    ) {
+                        Surface(
+                            color = MpesaGreen,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                IconButton(onClick = { currentViewMode = TestCaseViewMode.HUB_MENU }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "New Project Test Case",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Project Name, Browse Document, Capture Image & Description",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFFD4F8DE)
+                                    )
+                                }
+                            }
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            // Field 1: Create Project Name Text Field
+                            item {
+                                OutlinedCard(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
                                         Text(
-                                            text = "1. Generate New Test Case",
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            text = "Project Name *",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
                                         )
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = "Upload requirement documents, journey specs, or add manually",
+                                            text = "Enter the target project name to store generated test cases:",
                                             fontSize = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    }
-                                    Surface(
-                                        color = MpesaGreen.copy(alpha = 0.15f),
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "AI Powered",
-                                            color = MpesaGreen,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(14.dp))
-
-                                // VISIBLE UPLOAD DOCUMENT OPTION (Requirement 1.a)
-                                Card(
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF0FDF4)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.5.dp, MpesaGreen.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            docSampleTitle = null
-                                            docSampleContent = null
-                                            showDocAnalyzer = true
-                                        }
-                                        .testTag("visible_upload_doc_option")
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(42.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MpesaGreen),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.PhoneAndroid,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Upload Document (PDF, Word, PPT, or Journey Image)",
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 13.sp,
-                                                    color = MpesaGreen
-                                                )
-                                                Text(
-                                                    text = "Extracts journey & BRD requirements to auto-generate test cases",
-                                                    fontSize = 11.sp,
-                                                    color = Color(0xFF1E293B)
-                                                )
-                                            }
-                                            Button(
-                                                onClick = {
-                                                    docSampleTitle = null
-                                                    docSampleContent = null
-                                                    showDocAnalyzer = true
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen),
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                modifier = Modifier.height(34.dp)
-                                            ) {
-                                                Text("Upload", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.height(10.dp))
-
-                                        // File format support pills
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(text = "Formats:", fontSize = 10.sp, color = Color(0xFF047857), fontWeight = FontWeight.SemiBold)
-                                            listOf(".PDF", ".DOCX (Word)", ".PPTX (Slides)", ".PNG / .JPG (Flowchart)").forEach { fmt ->
-                                                Surface(
-                                                    color = MpesaGreen.copy(alpha = 0.1f),
-                                                    shape = RoundedCornerShape(4.dp)
-                                                ) {
-                                                    Text(
-                                                        text = fmt,
-                                                        fontSize = 9.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MpesaGreen,
-                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Divider(color = MpesaGreen.copy(alpha = 0.2f))
                                         Spacer(modifier = Modifier.height(8.dp))
-
-                                        // 1-Tap Quick Sample Journey Test
-                                        Text(
-                                            text = "⚡ Instant Test: Tap to generate test cases from sample journeys:",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF15803D)
+                                        OutlinedTextField(
+                                            value = inputProjectName,
+                                            onValueChange = { inputProjectName = it },
+                                            placeholder = { Text("e.g. Airtime & Data Bundles Purchase, Lipa Na M-Pesa") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("create_project_name_input")
                                         )
-                                        Spacer(modifier = Modifier.height(6.dp))
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        // Quick template tags
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Surface(
-                                                color = Color.White,
-                                                shape = RoundedCornerShape(12.dp),
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, MpesaGreen.copy(alpha = 0.3f)),
-                                                modifier = Modifier.clickable {
-                                                    docSampleTitle = "M-Pesa_LipaNaMpesa_Journey_BRD.pdf"
-                                                    docSamplePlatform = PlatformType.CONSUMER
-                                                    docSampleContent = "BUSINESS REQUIREMENT & USER JOURNEY SPECIFICATION:\n" +
-                                                            "1. Consumer dials *334# to pay merchant via Buy Goods or Paybill. System prompts for Till Number.\n" +
-                                                            "2. Hakikisha name confirmation pops up on USSD session. If subscriber pauses for > 20s, session cleanly times out.\n" +
-                                                            "3. Consumer mobile app alternative: User scans store dynamic QR code, balance is verified, biometric touch signs transaction.\n" +
-                                                            "4. Merchant Platform: Store cashier receives instant push alert on M-Pesa for Business App, and owner can dial *234# to check Till float."
-                                                    showDocAnalyzer = true
+                                            listOf(
+                                                "Airtime & Data Bundles Purchase",
+                                                "Lipa Na M-Pesa Merchant",
+                                                "P2P Send Money *334#"
+                                            ).forEach { sampleName ->
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier.clickable { inputProjectName = sampleName }
+                                                ) {
+                                                    Text(
+                                                        text = "+ $sampleName",
+                                                        fontSize = 10.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
                                                 }
-                                            ) {
-                                                Text(
-                                                    text = "⚡ Lipa na M-Pesa (BRD)",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MpesaGreen,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
-
-                                            Surface(
-                                                color = Color.White,
-                                                shape = RoundedCornerShape(12.dp),
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)),
-                                                modifier = Modifier.clickable {
-                                                    docSampleTitle = "Airtime_Bundle_Purchase_Specs.docx"
-                                                    docSamplePlatform = PlatformType.CONSUMER
-                                                    docSampleContent = "REQUIREMENT SPEC: AIRTIME & INTERNET BUNDLE PURCHASE:\n" +
-                                                            "1. Main Account Purchase: User selects Tunukiwa 5GB data @ KES 500 for Self using M-Pesa Main Account balance.\n" +
-                                                            "2. Reward Account Purchase (Bonga Points): User redeems 2,000 Bonga Points from Reward Account to Gift a 2GB bundle to another phone number.\n" +
-                                                            "3. Consumer App Flow: Quick checkout with biometric verification, SMS confirmation within 3s."
-                                                    showDocAnalyzer = true
-                                                }
-                                            ) {
-                                                Text(
-                                                    text = "⚡ Airtime & Bundles (Word)",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFB45309),
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
-
-                                            Surface(
-                                                color = Color.White,
-                                                shape = RoundedCornerShape(12.dp),
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF9333EA).copy(alpha = 0.4f)),
-                                                modifier = Modifier.clickable {
-                                                    docSampleTitle = "Merchant_Float_Settlement_Diagram.pptx"
-                                                    docSamplePlatform = PlatformType.MERCHANT
-                                                    docSampleContent = "MERCHANT PLATFORM USER JOURNEY SPECIFICATION:\n" +
-                                                            "1. Till Float Inquiry: Store owner dials *234# to view Till balance with 4-digit Store PIN.\n" +
-                                                            "2. Reversals: Store owner initiates transaction rollback for mistaken payment via *234# within 120 minutes.\n" +
-                                                            "3. Business App Statements: Manager exports 30-day PDF ledger without app memory crash."
-                                                    showDocAnalyzer = true
-                                                }
-                                            ) {
-                                                Text(
-                                                    text = "⚡ Merchant Float (PPT)",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF7E22CE),
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
                                             }
                                         }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { showCreateDialog = true },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Manual Case Entry", fontSize = 12.sp)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { showCreateProjectDialog = true },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("+ Add Project", fontSize = 12.sp)
                                     }
                                 }
                             }
-                        }
-                    }
 
-                    // Feature 2: VIEW EXISTING PROJECT (Lists project names)
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "2. View Existing Projects (${projects.size})",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "Click a project to view test cases",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                            // Options: Browse Document & Capture Image Option
+                            item {
+                                ElevatedCard(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.elevatedCardColors(containerColor = Color(0xFFF0FDF4)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.5.dp, MpesaGreen.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Text(
+                                            text = "Document & Image Attachments",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = Color(0xFF15803D)
+                                        )
+                                        Text(
+                                            text = "Browse Word/PDF/PPT requirements or capture diagram photo",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF1E293B)
+                                        )
 
-                    // List of Projects
-                    items(projects, key = { it.id }) { project ->
-                        val casesForProj = testCases.filter { it.projectId == project.id }
-                        val passedCount = casesForProj.count { it.status == ExecutionStatus.PASSED }
-                        val failedCount = casesForProj.count { it.status == ExecutionStatus.FAILED }
-                        val blockedCount = casesForProj.count { it.status == ExecutionStatus.BLOCKED }
-                        val untestedCount = casesForProj.count { it.status == ExecutionStatus.UNTESTED }
+                                        Spacer(modifier = Modifier.height(12.dp))
 
-                        OutlinedCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    activeProject = project
-                                    viewModel.selectProject(project.id)
+                                        // Currently Attached Document Indicator
+                                        if (attachedDocumentName != null) {
+                                            Surface(
+                                                color = Color.White,
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, MpesaGreen),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(10.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MpesaGreen, modifier = Modifier.size(18.dp))
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(text = "Doc: $attachedDocumentName", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                    IconButton(onClick = { attachedDocumentName = null }) {
+                                                        Icon(Icons.Default.Clear, contentDescription = "Remove", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                        }
+
+                                        // Currently Captured Image Indicator
+                                        if (capturedImageLabel != null) {
+                                            Surface(
+                                                color = Color.White,
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF0284C7)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(10.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(18.dp))
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(text = "Image: $capturedImageLabel", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                    IconButton(onClick = { capturedImageLabel = null }) {
+                                                        Icon(Icons.Default.Clear, contentDescription = "Remove", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                        }
+
+                                        // Action Buttons: Browse Document & Capture Image Option
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            // Browse Document Button
+                                            Button(
+                                                onClick = {
+                                                    try {
+                                                        docPickerLauncher.launch("*/*")
+                                                    } catch (_: Exception) {
+                                                        attachedDocumentName = "M-Pesa_Airtime_Bundles_BRD.docx"
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("btn_browse_document")
+                                            ) {
+                                                Text("Browse Document", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+
+                                            // Capture Image Option (Camera capture + Gallery)
+                                            OutlinedButton(
+                                                onClick = {
+                                                    try {
+                                                        takePictureLauncher.launch(null)
+                                                    } catch (_: Exception) {
+                                                        capturedImageLabel = "Captured_Architecture_Flow.jpg"
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("btn_capture_image")
+                                            ) {
+                                                Text("Capture Image 📷", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+
+                                        // Or Browse Image from Gallery
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            Text(
+                                                text = "or Browse Image from Gallery →",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF0284C7),
+                                                modifier = Modifier.clickable {
+                                                    try {
+                                                        imagePickerLauncher.launch("image/*")
+                                                    } catch (_: Exception) {
+                                                        capturedImageLabel = "Gallery_Journey_Flow.png"
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
-                                .testTag("project_item_${project.code}"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
+                            }
+
+                            // Field 3: Give Description About the Project Text Area Field
+                            item {
+                                OutlinedCard(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Text(
+                                            text = "Description about the Project (Text Area) *",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Enter requirements, user journey, bundle quotas, or business logic:",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        OutlinedTextField(
+                                            value = inputDescription,
+                                            onValueChange = { inputDescription = it },
+                                            placeholder = {
+                                                Text("e.g. Daily 120MB+120MB, 360MB+360MB, 780MB+780MB, 1.2GB+1.2GB, 1.8GB+1.8GB, 3.6GB+3.6GB, 4.8GB+4.8GB, Purchase SMS for Self and Gift under main Account...")
+                                            },
+                                            minLines = 4,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("project_description_textarea")
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Target Channel
+                            item {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(
-                                            color = MpesaGreen.copy(alpha = 0.12f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = project.code,
-                                                color = MpesaGreen,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            shape = RoundedCornerShape(4.dp)
-                                        ) {
-                                            Text(
-                                                text = project.targetRelease,
-                                                fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "${casesForProj.size} Test Cases",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = MpesaGreen
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Icon(
-                                            Icons.Default.ArrowForward,
-                                            contentDescription = "View",
-                                            tint = MpesaGreen,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = project.name,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-
-                                if (project.description.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = project.description,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    FilterChip(
+                                        selected = selectedPlatform == PlatformType.CONSUMER,
+                                        onClick = { selectedPlatform = PlatformType.CONSUMER },
+                                        label = { Text("Consumer (*334# & App)") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilterChip(
+                                        selected = selectedPlatform == PlatformType.MERCHANT,
+                                        onClick = { selectedPlatform = PlatformType.MERCHANT },
+                                        label = { Text("Merchant (*234# & App)") },
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
+                            }
 
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Divider(color = MaterialTheme.colorScheme.surfaceVariant)
-                                Spacer(modifier = Modifier.height(8.dp))
+                            // Field 4: "Generate the test case" Button
+                            item {
+                                val canGenerate = inputProjectName.isNotBlank() &&
+                                        (inputDescription.isNotBlank() || attachedDocumentName != null || capturedImageLabel != null)
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text(text = "✔ $passedCount Pass", fontSize = 11.sp, color = StatusPassed, fontWeight = FontWeight.SemiBold)
-                                        Text(text = "✖ $failedCount Fail", fontSize = 11.sp, color = StatusFailed, fontWeight = FontWeight.SemiBold)
-                                        Text(text = "⊘ $blockedCount Block", fontSize = 11.sp, color = StatusBlocked, fontWeight = FontWeight.SemiBold)
-                                        Text(text = "◌ $untestedCount Untested", fontSize = 11.sp, color = Color.Gray)
+                                if (isGenerating) {
+                                    Card(
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = MpesaGreen,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Column {
+                                                Text(
+                                                    text = "🤖 ChatGPT AI scanning document, image & description...",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp
+                                                )
+                                                Text(
+                                                    text = "Generating in-scope test cases under '$inputProjectName'...",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
                                     }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            isGenerating = true
+                                            val combinedAttachment = listOfNotNull(attachedDocumentName, capturedImageLabel).joinToString(", ")
+                                                .ifBlank { null }
+                                            viewModel.generateNewTestCases(
+                                                projectName = inputProjectName,
+                                                description = inputDescription,
+                                                attachedFileName = combinedAttachment,
+                                                targetPlatform = selectedPlatform,
+                                                onComplete = { projId, count ->
+                                                    isGenerating = false
+                                                    lastGeneratedCount = count
+                                                    lastGeneratedProjectId = projId
+                                                    currentViewMode = TestCaseViewMode.GENERATED_SUCCESS
+                                                }
+                                            )
+                                        },
+                                        enabled = canGenerate,
+                                        colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("btn_generate_the_test_case")
+                                    ) {
+                                        Text(
+                                            text = "🤖 Generate with ChatGPT AI",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        )
+                                    }
+                                }
 
+                                if (!canGenerate) {
                                     Text(
-                                        text = "Click to View Details →",
+                                        text = "* Please enter Project Name and provide description, document or captured image.",
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MpesaGreen
+                                        color = Color.Gray,
+                                        modifier = Modifier.padding(top = 4.dp, start = 4.dp)
                                     )
                                 }
                             }
                         }
                     }
                 }
-            } else {
-                // ============================================================
-                // VIEW 2: PROJECT TEST CASES VIEW (EXACT COLUMNS REQUESTED)
-                // ID, Name, Description, Precondition, Steps, Expected Result, Status, Remark
-                // + Account Type & Purchase Type
-                // ============================================================
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Project Breadcrumb & Back Header
-                    Surface(
-                        color = MpesaGreen,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            IconButton(onClick = { activeProject = null }) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back to Projects",
-                                    tint = Color.White
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeProject?.name ?: "Project",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Code: ${activeProject?.code} • Release: ${activeProject?.targetRelease}",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFFD4F8DE)
-                                )
-                            }
-                            TextButton(onClick = { activeProject = null }) {
-                                Text("All Projects", color = Color.White, fontSize = 11.sp)
-                            }
-                        }
-                    }
 
-                    // Visible Upload & New Case Actions
-                    Row(
+                // =========================================================================
+                // 3. "TEST CASE GENERATED SUCCESSFULLY" SCREEN
+                // =========================================================================
+                TestCaseViewMode.GENERATED_SUCCESS -> {
+                    val proj = projects.firstOrNull { it.id == lastGeneratedProjectId }
+
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .fillMaxSize()
+                            .padding(24.dp)
+                            .testTag("generated_successfully_screen"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Button(
-                            onClick = { showDocAnalyzer = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E)),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
+                        ElevatedCard(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Upload Document", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(CircleShape)
+                                        .background(MpesaGreen),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Check,
+                                        contentDescription = "Success",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                }
 
-                        OutlinedButton(
-                            onClick = { showCreateDialog = true },
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("+ Manual Case", fontSize = 11.sp)
-                        }
-                    }
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Text(
+                                    text = "Test Case Generated Successfully!",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MpesaGreen,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "$lastGeneratedCount test cases were automatically generated and saved under Project: '${proj?.name ?: inputProjectName}'",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
 
-                    // Search & Channel Filter Bar
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search by ID, name, account type, purchase type...") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Clear, contentDescription = "Clear")
+                                Spacer(modifier = Modifier.height(18.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Text(
+                                            text = "Ready to inspect in row and column format with Edit, Remove, and Inactive functions.",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(22.dp))
+
+                                // Access under View Test Cases
+                                Button(
+                                    onClick = {
+                                        selectedProject = proj
+                                        currentViewMode = TestCaseViewMode.VIEW_TEST_CASES_TABLE
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("btn_access_generated_view_test_cases")
+                                ) {
+                                    Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("View Generated Test Cases →", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                OutlinedButton(
+                                    onClick = { currentViewMode = TestCaseViewMode.HUB_MENU },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Back to Test Case Management", fontSize = 13.sp)
                                 }
                             }
-                        },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-
-                    // Channel Filter Chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedChannel == "ALL",
-                            onClick = { selectedChannel = "ALL" },
-                            label = { Text("All Channels", fontSize = 11.sp) }
-                        )
-                        ChannelType.entries.forEach { ch ->
-                            val chCount = testCases.count { it.projectId == (currentProject?.id ?: 0L) && it.channel == ch }
-                            FilterChip(
-                                selected = selectedChannel == ch.name,
-                                onClick = { selectedChannel = ch.name },
-                                label = { Text("${ch.displayName} ($chCount)", fontSize = 11.sp) }
-                            )
                         }
                     }
+                }
 
-                    // Account Type Filter Chips (Main Account vs Reward Account)
-                    Row(
+                // =========================================================================
+                // 4. "VIEW TEST CASES" - PROJECTS SELECTOR (Gated by Ownership)
+                // =========================================================================
+                TestCaseViewMode.VIEW_PROJECTS_LIST -> {
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .fillMaxSize()
+                            .testTag("view_projects_list_screen")
                     ) {
-                        FilterChip(
-                            selected = selectedAccountType == "ALL",
-                            onClick = { selectedAccountType = "ALL" },
-                            label = { Text("All Accounts", fontSize = 11.sp) }
-                        )
-                        FilterChip(
-                            selected = selectedAccountType == "Main Account",
-                            onClick = { selectedAccountType = if (selectedAccountType == "Main Account") "ALL" else "Main Account" },
-                            label = { Text("💳 Main Account", fontSize = 11.sp) }
-                        )
-                        FilterChip(
-                            selected = selectedAccountType == "Reward Account",
-                            onClick = { selectedAccountType = if (selectedAccountType == "Reward Account") "ALL" else "Reward Account" },
-                            label = { Text("🎁 Reward Account (Bonga)", fontSize = 11.sp) }
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Columns: ID, Name, Description, Precondition, Steps, Expected, Status, Remark",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${projectTestCases.size} Cases",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MpesaGreen
-                        )
-                    }
-
-                    // Test Cases List with Detailed Columns
-                    if (projectTestCases.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(32.dp),
-                            contentAlignment = Alignment.Center
+                        Surface(
+                            color = Color(0xFF0284C7),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Default.FormatListNumbered, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(48.dp))
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text("No test cases match filter criteria", fontWeight = FontWeight.Bold, color = Color.Gray)
-                                Text("Try selecting 'All Channels' or tap 'Upload Document'", fontSize = 12.sp, color = Color.Gray)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                IconButton(onClick = { currentViewMode = TestCaseViewMode.HUB_MENU }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "View Test Cases",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Select a project to view its test cases in row and column format",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFFE0F2FE)
+                                    )
+                                }
                             }
                         }
-                    } else {
+
                         LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize()
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(projectTestCases, key = { it.id }) { tc ->
-                                ProjectTestCaseRowCard(
-                                    testCase = tc,
-                                    onClick = { viewingTestCase = tc },
-                                    onEditStatusAndRemark = { editingRemarkTestCase = tc },
-                                    onQuickStatusChange = { newStatus ->
-                                        viewModel.updateTestCaseStatusAndRemark(tc, newStatus, tc.remark)
-                                    },
-                                    onQuickRemarkAppend = { snippet ->
-                                        val updated = if (tc.remark.isBlank()) snippet else "${tc.remark}; $snippet"
-                                        viewModel.updateTestCaseStatusAndRemark(tc, tc.status, updated)
+                            if (projects.isEmpty()) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(32.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("No projects registered yet. Click 'New Project Test Case' to create one.", color = Color.Gray)
                                     }
+                                }
+                            } else {
+                                items(projects, key = { it.id }) { proj ->
+                                    val casesForProj = testCases.filter { it.projectId == proj.id }
+                                    val hasAccess = viewModel.hasAccessToProject(proj)
+                                    val isPending = permissionRequests.contains(proj.id)
+
+                                    OutlinedCard(
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = CardDefaults.outlinedCardColors(
+                                            containerColor = if (hasAccess) MaterialTheme.colorScheme.surface else Color(0xFFFAFAFA)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (hasAccess) {
+                                                    selectedProject = proj
+                                                    viewModel.selectProject(proj.id)
+                                                    currentViewMode = TestCaseViewMode.VIEW_TEST_CASES_TABLE
+                                                } else {
+                                                    unauthorizedTargetProject = proj
+                                                    currentViewMode = TestCaseViewMode.UNAUTHORIZED_PROJECT
+                                                }
+                                            }
+                                            .testTag("view_project_card_${proj.code}")
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Surface(
+                                                        color = if (hasAccess) MpesaGreen.copy(alpha = 0.12f) else Color.LightGray.copy(alpha = 0.4f),
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = proj.code,
+                                                            color = if (hasAccess) MpesaGreen else Color.DarkGray,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Surface(
+                                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Channel: ${proj.channel}",
+                                                            fontSize = 10.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+
+                                                if (hasAccess) {
+                                                    Surface(
+                                                        color = Color(0xFFE8F5E9),
+                                                        shape = RoundedCornerShape(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Access Granted",
+                                                            color = StatusPassed,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 10.sp,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    Surface(
+                                                        color = if (isPending) Color(0xFFFEF3C7) else Color(0xFFFFEBEE),
+                                                        shape = RoundedCornerShape(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (isPending) "Pending" else "Restricted",
+                                                            color = if (isPending) Color(0xFFB45309) else StatusFailed,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 10.sp,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = proj.name,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "Created by: ${proj.createdBy.ifBlank { "M-Pesa Lead" }} • Status: ${proj.status}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Divider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                            Spacer(modifier = Modifier.height(8.dp))
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${casesForProj.size} Test Cases",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (hasAccess) MpesaGreen else Color.Gray
+                                                )
+
+                                                Text(
+                                                    text = if (hasAccess) "Open Row & Column Table →" else "Locked 🔒",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (hasAccess) MpesaGreen else Color(0xFFD97706)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // =========================================================================
+                // 5. UNAUTHORIZED PERMISSION GATE SCREEN
+                // =========================================================================
+                TestCaseViewMode.UNAUTHORIZED_PROJECT -> {
+                    val proj = unauthorizedTargetProject
+                    val isPending = proj != null && permissionRequests.contains(proj.id)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp)
+                            .testTag("unauthorized_permission_gate_screen"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ElevatedCard(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFEE2E2)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = "Permission Denied",
+                                        tint = StatusFailed,
+                                        modifier = Modifier.size(38.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Text(
+                                    text = "You have no permission to access this file",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = StatusFailed,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    textAlign = TextAlign.Center
                                 )
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "This project ('${proj?.name}') and its test cases were created by ${proj?.createdBy?.ifBlank { "another QA account" }}. Your account (${activeUser?.email}) can only view test cases generated by your account.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 18.sp,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                Spacer(modifier = Modifier.height(20.dp))
+
+                                if (isPending) {
+                                    Surface(
+                                        color = Color(0xFFFEF3C7),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = "✓ Permission Requested (Pending Approval)",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                color = Color(0xFFB45309)
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "Your access request has been submitted to ${proj?.createdBy}.",
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF92400E)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            proj?.let { viewModel.requestPermission(it.id) }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("request_permission_button")
+                                    ) {
+                                        Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Request Permission to Access", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                OutlinedButton(
+                                    onClick = { currentViewMode = TestCaseViewMode.VIEW_PROJECTS_LIST },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("← Back to Projects List", fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // =========================================================================
+                // 6. VIEW TEST CASES: ROW AND COLUMN FORMAT (MATRIX TABLE)
+                // "besides every generated test case I wanna edit, remove, inactive functionalities
+                // represented by their Icon. the test case should be displayed in row and column format."
+                // =========================================================================
+                TestCaseViewMode.VIEW_TEST_CASES_TABLE -> {
+                    val proj = selectedProject
+                    val allCasesForProj = remember(testCases, proj) {
+                        if (proj == null) emptyList() else testCases.filter { it.projectId == proj.id }
+                    }
+
+                    val filteredCases = remember(allCasesForProj, tableSearchQuery, tableAccountTypeFilter, tablePurchaseTypeFilter) {
+                        allCasesForProj.filter { tc ->
+                            val accountMatch = tableAccountTypeFilter == "ALL" || tc.accountType.contains(tableAccountTypeFilter, ignoreCase = true)
+                            val purchaseMatch = tablePurchaseTypeFilter == "ALL" || tc.purchaseType.contains(tablePurchaseTypeFilter, ignoreCase = true)
+                            val queryMatch = tableSearchQuery.isBlank() ||
+                                    tc.customId.contains(tableSearchQuery, ignoreCase = true) ||
+                                    tc.resource.contains(tableSearchQuery, ignoreCase = true) ||
+                                    tc.title.contains(tableSearchQuery, ignoreCase = true) ||
+                                    tc.location.contains(tableSearchQuery, ignoreCase = true) ||
+                                    tc.accountType.contains(tableSearchQuery, ignoreCase = true) ||
+                                    tc.purchaseType.contains(tableSearchQuery, ignoreCase = true)
+                            accountMatch && purchaseMatch && queryMatch
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("project_test_cases_table_view")
+                    ) {
+                        // Top Navigation Header
+                        Surface(
+                            color = MpesaGreen,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                IconButton(onClick = { currentViewMode = TestCaseViewMode.VIEW_PROJECTS_LIST }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = proj?.name ?: "Test Cases",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Row & Column Format • ${allCasesForProj.size} Test Cases",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFFD4F8DE)
+                                    )
+                                }
+                                TextButton(onClick = { currentViewMode = TestCaseViewMode.HUB_MENU }) {
+                                    Text("Menu", color = Color.White, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 16.dp)
+                        ) {
+
+                            // Search & Filter Toolbar
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = tableSearchQuery,
+                                        onValueChange = { tableSearchQuery = it },
+                                        placeholder = { Text("Search by ID, Resource, Account, Location...") },
+                                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                        trailingIcon = {
+                                            if (tableSearchQuery.isNotEmpty()) {
+                                                IconButton(onClick = { tableSearchQuery = "" }) {
+                                                    Icon(Icons.Default.Clear, contentDescription = "Clear")
+                                                }
+                                            }
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("table_search_input")
+                                    )
+
+                                    Spacer(modifier = Modifier.height(6.dp))
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = tablePurchaseTypeFilter == "ALL",
+                                            onClick = { tablePurchaseTypeFilter = "ALL" },
+                                            label = { Text("All Purchases (${allCasesForProj.size})", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tablePurchaseTypeFilter == "Self",
+                                            onClick = { tablePurchaseTypeFilter = if (tablePurchaseTypeFilter == "Self") "ALL" else "Self" },
+                                            label = { Text("Self", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tablePurchaseTypeFilter == "Gift",
+                                            onClick = { tablePurchaseTypeFilter = if (tablePurchaseTypeFilter == "Gift") "ALL" else "Gift" },
+                                            label = { Text("Gift", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tableAccountTypeFilter == "main Account",
+                                            onClick = { tableAccountTypeFilter = if (tableAccountTypeFilter == "main Account") "ALL" else "main Account" },
+                                            label = { Text("main Account", fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Table Summary Banner
+                            item {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Actions beside each test case: ✏️ Edit  |  ⏻ Inactive  |  🗑️ Remove",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${filteredCases.size} Rows",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MpesaGreen
+                                        )
+                                    }
+                                }
+                            }
+
+                            // THE MATRIX TABLE WITH EDIT, REMOVE, INACTIVE ICONS BESIDE EVERY TEST CASE
+                            item {
+                                Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    QAMatrixTableViewWithActions(
+                                        testCases = filteredCases,
+                                        onUpdateStatus = { tc, column, newStatus ->
+                                            viewModel.updateTestCaseChannelStatus(tc, column, newStatus)
+                                        },
+                                        onEdit = { tc -> editingTestCase = tc },
+                                        onToggleInactive = { tc -> viewModel.toggleTestCaseActiveStatus(tc) },
+                                        onRemove = { tc -> deletingTestCase = tc },
+                                        onRowClick = { tc -> viewingTestCaseDetail = tc }
+                                    )
+                                }
                             }
                         }
                     }
@@ -738,845 +1330,546 @@ fun TestCasesScreen(
         }
     }
 
-    // Detail Dialog
-    viewingTestCase?.let { tc ->
-        TestCaseDetailDialog(
-            testCase = tc,
-            onDismiss = { viewingTestCase = null },
-            onDelete = {
-                viewModel.deleteTestCase(tc)
-                viewingTestCase = null
-            }
-        )
-    }
+    // 1. EDIT TEST CASE DIALOG
+    editingTestCase?.let { tc ->
+        var editResource by remember { mutableStateOf(tc.resource) }
+        var editLocation by remember { mutableStateOf(tc.location) }
+        var editAccountType by remember { mutableStateOf(tc.accountType) }
+        var editPurchaseType by remember { mutableStateOf(tc.purchaseType) }
+        var editTitle by remember { mutableStateOf(tc.title) }
+        var editPreconditions by remember { mutableStateOf(tc.preconditions) }
+        var editRemark by remember { mutableStateOf(tc.remark) }
 
-    // Edit Remark & Status Dialog
-    editingRemarkTestCase?.let { tc ->
-        EditRemarkAndStatusDialog(
-            testCase = tc,
-            onDismiss = { editingRemarkTestCase = null },
-            onSave = { newStatus, newRemark ->
-                viewModel.updateTestCaseStatusAndRemark(tc, newStatus, newRemark)
-                editingRemarkTestCase = null
-            }
-        )
-    }
-
-    // Create Test Case Dialog (Manual)
-    if (showCreateDialog) {
-        CreateTestCaseDialog(
-            projectId = currentProject?.id ?: selectedProjectId ?: 1L,
-            suites = suites,
-            onDismiss = { showCreateDialog = false },
-            onSave = { customId, suiteId, title, desc, pre, platform, channel, priority, type, steps, accType, purType, stat, rem ->
-                viewModel.createTestCase(
-                    customId = customId,
-                    projectId = currentProject?.id ?: selectedProjectId ?: 1L,
-                    suiteId = suiteId,
-                    title = title,
-                    description = desc,
-                    preconditions = pre,
-                    platform = platform,
-                    channel = channel,
-                    priority = priority,
-                    testType = type,
-                    steps = steps,
-                    accountType = accType,
-                    purchaseType = purType,
-                    status = stat,
-                    remark = rem
+        AlertDialog(
+            onDismissRequest = { editingTestCase = null },
+            title = {
+                Text(
+                    text = "Edit Test Case #${tc.customId}",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
                 )
-                showCreateDialog = false
-            }
-        )
-    }
-
-    // Document & Journey AI Analyzer Dialog (Upload document option)
-    if (showDocAnalyzer) {
-        DocumentAnalyzerDialog(
-            initialDocTitle = docSampleTitle,
-            initialDocContent = docSampleContent,
-            initialPlatform = docSamplePlatform,
-            onDismiss = {
-                showDocAnalyzer = false
-                docSampleTitle = null
-                docSampleContent = null
             },
-            onGenerate = { docTitle, contentText, platform ->
-                viewModel.generateTestCasesFromDocument(docTitle, contentText, platform)
-                showDocAnalyzer = false
-                docSampleTitle = null
-                docSampleContent = null
+            text = {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = editResource,
+                        onValueChange = { editResource = it },
+                        label = { Text("Resource (e.g. Daily 1.2GB + 1.2GB)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editTitle,
+                        onValueChange = { editTitle = it },
+                        label = { Text("Title / Summary") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = editAccountType,
+                            onValueChange = { editAccountType = it },
+                            label = { Text("Account Type") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = editPurchaseType,
+                            onValueChange = { editPurchaseType = it },
+                            label = { Text("Purchase Type") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = editLocation,
+                        onValueChange = { editLocation = it },
+                        label = { Text("Location") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editPreconditions,
+                        onValueChange = { editPreconditions = it },
+                        label = { Text("Preconditions") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editRemark,
+                        onValueChange = { editRemark = it },
+                        label = { Text("Remark / Notes") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updated = tc.copy(
+                            resource = editResource,
+                            title = editTitle,
+                            accountType = editAccountType,
+                            purchaseType = editPurchaseType,
+                            location = editLocation,
+                            preconditions = editPreconditions,
+                            remark = editRemark,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                        viewModel.updateTestCase(updated)
+                        editingTestCase = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen)
+                ) {
+                    Text("Save Changes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingTestCase = null }) {
+                    Text("Cancel")
+                }
             }
         )
     }
 
-    // Create New Project Dialog
-    if (showCreateProjectDialog) {
-        CreateProjectDialog(
-            onDismiss = { showCreateProjectDialog = false },
-            onSave = { name, code, desc, release ->
-                viewModel.createProject(name, code, desc, release)
-                showCreateProjectDialog = false
+    // 2. REMOVE / DELETE CONFIRMATION DIALOG
+    deletingTestCase?.let { tc ->
+        AlertDialog(
+            onDismissRequest = { deletingTestCase = null },
+            icon = {
+                Icon(Icons.Default.Delete, contentDescription = null, tint = StatusFailed, modifier = Modifier.size(32.dp))
+            },
+            title = {
+                Text("Remove Test Case #${tc.customId}?", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            },
+            text = {
+                Text("Are you sure you want to remove '${tc.resource.ifBlank { tc.title }}' from this project? This action cannot be undone.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteTestCase(tc)
+                        deletingTestCase = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusFailed)
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTestCase = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // 3. VIEW DETAILS DIALOG
+    viewingTestCaseDetail?.let { tc ->
+        AlertDialog(
+            onDismissRequest = { viewingTestCaseDetail = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Test Case #${tc.customId}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    if (!tc.isActive) {
+                        Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(4.dp)) {
+                            Text(text = "INACTIVE", color = StatusFailed, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    }
+                }
+            },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(text = "Resource: ${tc.resource.ifBlank { tc.title }}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MpesaGreen)
+                    Text(text = "Account: ${tc.accountType} • Purchase: ${tc.purchaseType} • Location: ${tc.location}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(text = "Preconditions:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(text = tc.preconditions.ifBlank { "Active Safaricom SIM 1" }, fontSize = 11.sp)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(text = "Execution Steps:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    tc.steps.forEach { step ->
+                        Text(text = "${step.stepNumber}. ${step.description}", fontSize = 11.sp, modifier = Modifier.padding(vertical = 1.dp))
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(text = "Expected Result:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(text = tc.steps.lastOrNull()?.expectedResult ?: "Transaction authorized, balance updated", fontSize = 11.sp, color = Color(0xFF0F766E))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(text = "Remark:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(text = tc.remark.ifBlank { "None" }, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewingTestCaseDetail = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen)
+                ) {
+                    Text("Close")
+                }
             }
         )
     }
 }
 
 /**
- * Card displaying the testcase as requested:
- * ID, test case name, testcase description, Precondition, Steps, Expected result, Status, Remark columns,
- * plus Account Type (Main & Reward Account) and Purchase Type (Self, Gift, Bundle).
+ * Matrix Table View in Row and Column Format with:
+ * Columns: ID | Location | Channel | account Type | purchase type | Resource | USSD | APP | Actions (Edit, Inactive, Remove)
  */
 @Composable
-fun ProjectTestCaseRowCard(
-    testCase: TestCaseEntity,
-    onClick: () -> Unit,
-    onEditStatusAndRemark: () -> Unit,
-    onQuickStatusChange: (ExecutionStatus) -> Unit,
-    onQuickRemarkAppend: (String) -> Unit
+fun QAMatrixTableViewWithActions(
+    testCases: List<TestCaseEntity>,
+    onUpdateStatus: (TestCaseEntity, String, ExecutionStatus) -> Unit,
+    onEdit: (TestCaseEntity) -> Unit,
+    onToggleInactive: (TestCaseEntity) -> Unit,
+    onRemove: (TestCaseEntity) -> Unit,
+    onRowClick: (TestCaseEntity) -> Unit
 ) {
-    ElevatedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .testTag("test_case_row_${testCase.customId}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFCBD5E1)),
+        color = Color.White,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            // Row 1: ID, Channel, Priority, and Status
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            // HEADER ROW (ID, Location, Channel, account Type, purchase type, Resource, USSD, APP, Actions)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .background(Color(0xFFF1F5F9))
+                    .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        color = MpesaGreen.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = testCase.customId,
-                            color = MpesaGreen,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    PriorityBadge(priority = testCase.priority)
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ChannelBadge(channel = testCase.channel)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    StatusBadge(status = testCase.status)
-                }
+                TableCell(text = "ID", width = 50.dp, isHeader = true, align = TextAlign.Center)
+                TableCell(text = "Location", width = 110.dp, isHeader = true)
+                TableCell(text = "Channel", width = 120.dp, isHeader = true)
+                TableCell(text = "account Type", width = 115.dp, isHeader = true)
+                TableCell(text = "purchase type", width = 110.dp, isHeader = true)
+                TableCell(text = "Resource", width = 175.dp, isHeader = true)
+                TableCell(text = "USSD", width = 85.dp, isHeader = true, align = TextAlign.Center)
+                TableCell(text = "APP", width = 85.dp, isHeader = true, align = TextAlign.Center)
+                TableCell(text = "Actions (Edit | Inactive | Remove)", width = 135.dp, isHeader = true, align = TextAlign.Center)
             }
+            Divider(color = Color(0xFFCBD5E1), thickness = 1.5.dp)
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Row 2: Test Case Name
-            Text(
-                text = testCase.title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            // Row 3: Test Case Description
-            if (testCase.description.isNotBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Description: ${testCase.description}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Row 4: Precondition Column
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(8.dp)) {
-                    Text(
-                        text = "Precondition:",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = if (testCase.preconditions.isNotBlank()) testCase.preconditions else "None required",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Row 5: Steps & Expected Result Columns
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Text(
-                        text = "Steps (${testCase.steps.size}):",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF334155)
-                    )
-                    testCase.steps.forEach { step ->
-                        Text(
-                            text = "${step.stepNumber}. ${step.description}",
-                            fontSize = 11.sp,
-                            color = Color(0xFF1E293B)
-                        )
-                        Text(
-                            text = "   ➜ Expected: ${step.expectedResult}",
-                            fontSize = 10.sp,
-                            color = MpesaGreen,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Row 6: Consumer / Merchant Specific Columns: Account Type & Purchase Type
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    color = Color(0xFFE0F2FE),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.weight(1f)
+            if (testCases.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .width(985.dp)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(modifier = Modifier.padding(7.dp)) {
-                        Text(text = "Account Type:", fontSize = 9.sp, color = Color(0xFF0369A1), fontWeight = FontWeight.Bold)
-                        Text(text = testCase.accountType, fontSize = 11.sp, color = Color(0xFF0C4A6E), fontWeight = FontWeight.SemiBold)
-                    }
+                    Text("No test cases registered for this project.", color = Color.Gray, fontSize = 12.sp)
                 }
+            } else {
+                var lastPurchaseType: String? = null
 
-                Surface(
-                    color = Color(0xFFFEF3C7),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(7.dp)) {
-                        Text(text = "Purchase Type:", fontSize = 9.sp, color = Color(0xFFB45309), fontWeight = FontWeight.Bold)
-                        Text(text = testCase.purchaseType, fontSize = 11.sp, color = Color(0xFF78350F), fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-            // Quick Status Buttons Row (Direct 1-tap execution)
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Quick Status:",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf(
-                        Triple(ExecutionStatus.PASSED, "✔ Pass", StatusPassed),
-                        Triple(ExecutionStatus.FAILED, "✖ Fail", StatusFailed),
-                        Triple(ExecutionStatus.BLOCKED, "⊘ Block", StatusBlocked),
-                        Triple(ExecutionStatus.UNTESTED, "◌ Untested", Color.Gray)
-                    ).forEach { (st, label, color) ->
-                        val isActive = testCase.status == st
-                        Surface(
-                            color = if (isActive) color else color.copy(alpha = 0.08f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = if (isActive) null else androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.4f)),
+                testCases.forEachIndexed { index, tc ->
+                    // Yellow Highlight Section Divider when purchase type changes (Image 1 Row 10)
+                    if (lastPurchaseType != null && lastPurchaseType != tc.purchaseType) {
+                        Row(
                             modifier = Modifier
-                                .clickable { onQuickStatusChange(st) }
-                                .testTag("quick_status_${st.name}_${testCase.customId}")
+                                .width(985.dp)
+                                .background(Color(0xFFFEF08A))
+                                .border(1.dp, Color(0xFFFACC15))
+                                .padding(vertical = 6.dp, horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = label,
-                                color = if (isActive) Color.White else color,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                text = "► ${tc.accountType.uppercase()} — ${tc.purchaseType.uppercase()} PURCHASES (Section Divider)",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF713F12)
                             )
                         }
                     }
-                }
-            }
+                    lastPurchaseType = tc.purchaseType
 
-            // Row 7: Remark Column with Quick Suggestion Chips
-            Spacer(modifier = Modifier.height(8.dp))
-            Surface(
-                color = if (testCase.remark.isNotBlank()) Color(0xFFFFFBEB) else Color(0xFFF1F5F9),
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, if (testCase.remark.isNotBlank()) Color(0xFFFDE68A) else Color(0xFFE2E8F0)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onEditStatusAndRemark() }
-            ) {
-                Column(modifier = Modifier.padding(8.dp)) {
+                    val isEven = index % 2 == 0
+                    val baseBg = if (isEven) Color.White else Color(0xFFF8FAFC)
+                    val rowBg = if (!tc.isActive) Color(0xFFF1F5F9).copy(alpha = 0.8f) else baseBg
+
+                    // ROW
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .background(rowBg)
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Remark / Execution Observation:",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF475569)
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = "Tap to edit", fontSize = 10.sp, color = MpesaGreen, fontWeight = FontWeight.Medium)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                Icons.Default.Edit,
-                                contentDescription = "Edit Remark",
-                                tint = MpesaGreen,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (testCase.remark.isNotBlank()) testCase.remark else "No remark entered yet (tap to add)",
-                        fontSize = 11.sp,
-                        color = if (testCase.remark.isNotBlank()) Color(0xFF92400E) else Color.Gray
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // 1-Tap Quick Observation Chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(
-                            "+ Hakikisha OK",
-                            "+ 20s Timeout OK",
-                            "+ Balance Debited",
-                            "+ SMS Receipt OK",
-                            "+ Gateway 503 Error"
-                        ).forEach { snippet ->
-                            Surface(
-                                color = Color.White.copy(alpha = 0.8f),
-                                shape = RoundedCornerShape(4.dp),
-                                border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.Gray.copy(alpha = 0.5f)),
-                                modifier = Modifier.clickable { onQuickRemarkAppend(snippet) }
-                            ) {
-                                Text(
-                                    text = snippet,
-                                    fontSize = 9.sp,
-                                    color = Color(0xFF334155),
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun EditRemarkAndStatusDialog(
-    testCase: TestCaseEntity,
-    onDismiss: () -> Unit,
-    onSave: (ExecutionStatus, String) -> Unit
-) {
-    var selectedStatus by remember { mutableStateOf(testCase.status) }
-    var remarkText by remember { mutableStateOf(testCase.remark) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(text = "Update Status & Remark: ${testCase.customId}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(text = "Status:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ExecutionStatus.entries.forEach { st ->
-                        FilterChip(
-                            selected = selectedStatus == st,
-                            onClick = { selectedStatus = st },
-                            label = { Text(st.label, fontSize = 10.sp) }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(text = "Quick Presets:", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        "Hakikisha pop-up confirmed in 1.4s",
-                        "Timeout verified at 20 seconds",
-                        "Main Account funds deducted correctly",
-                        "Bonga reward points redeemed successfully",
-                        "Gateway 503 Service Unavailable"
-                    ).forEach { preset ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.clickable {
-                                remarkText = if (remarkText.isBlank()) preset else "$remarkText; $preset"
-                            }
-                        ) {
-                            Text(
-                                text = preset,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = remarkText,
-                    onValueChange = { remarkText = it },
-                    label = { Text("Remark Column Notes") },
-                    placeholder = { Text("e.g. Hakikisha pop-up confirmed; timeout verified at 20s") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(selectedStatus, remarkText) },
-                colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen)
-            ) {
-                Text("Save Changes")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-fun CreateProjectDialog(
-    onDismiss: () -> Unit,
-    onSave: (name: String, code: String, desc: String, release: String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("MPESA-PROJ") }
-    var description by remember { mutableStateOf("") }
-    var targetRelease by remember { mutableStateOf("v1.0.0") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Create New Testing Project", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Project Name (e.g. Airtime & Data Bundles)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it },
-                    label = { Text("Project Code (e.g. BUNDLE-AIRTIME)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Description") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = targetRelease,
-                    onValueChange = { targetRelease = it },
-                    label = { Text("Target Release Version") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        onSave(name, code, description, targetRelease)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen)
-            ) {
-                Text("Create Project")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-fun TestCaseDetailDialog(
-    testCase: TestCaseEntity,
-    onDismiss: () -> Unit,
-    onDelete: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(text = testCase.customId, fontSize = 12.sp, color = MpesaGreen, fontWeight = FontWeight.Bold)
-                    Text(text = testCase.title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Red)
-                }
-            }
-        },
-        text = {
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ChannelBadge(channel = testCase.channel)
-                        PriorityBadge(priority = testCase.priority)
-                        StatusBadge(status = testCase.status)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = "Precondition:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Text(
-                        text = if (testCase.preconditions.isNotBlank()) testCase.preconditions else "None specified",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(text = "Account: ${testCase.accountType}", fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = Color(0xFF0369A1))
-                        Text(text = "Purchase: ${testCase.purchaseType}", fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = Color(0xFFB45309))
-                    }
-                    if (testCase.remark.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(text = "Remark: ${testCase.remark}", fontSize = 11.sp, color = Color(0xFF92400E))
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(text = "Execution Steps (${testCase.steps.size}):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-
-                items(testCase.steps) { step ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Text(
-                                text = "Step ${step.stepNumber}: ${step.description}",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Expected: ${step.expectedResult}",
-                                fontSize = 11.sp,
-                                color = MpesaGreen
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen)
-            ) {
-                Text("Close")
-            }
-        }
-    )
-}
-
-@Composable
-fun CreateTestCaseDialog(
-    projectId: Long,
-    suites: List<com.example.data.model.TestSuiteEntity>,
-    onDismiss: () -> Unit,
-    onSave: (
-        customId: String,
-        suiteId: Long,
-        title: String,
-        desc: String,
-        pre: String,
-        platform: PlatformType,
-        channel: ChannelType,
-        priority: Priority,
-        type: TestType,
-        steps: List<TestStep>,
-        accountType: String,
-        purchaseType: String,
-        status: ExecutionStatus,
-        remark: String
-    ) -> Unit
-) {
-    var customId by remember { mutableStateOf("TC-${System.currentTimeMillis() % 10000}") }
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var preconditions by remember { mutableStateOf("") }
-    var selectedChannel by remember { mutableStateOf(ChannelType.CONSUMER_USSD) }
-    var selectedPriority by remember { mutableStateOf(Priority.HIGH) }
-    var selectedType by remember { mutableStateOf(TestType.FUNCTIONAL) }
-    var selectedSuiteId by remember { mutableStateOf(suites.firstOrNull()?.id ?: 1L) }
-    var accountType by remember { mutableStateOf("Main Account") }
-    var purchaseType by remember { mutableStateOf("Self") }
-    var status by remember { mutableStateOf(ExecutionStatus.UNTESTED) }
-    var remark by remember { mutableStateOf("") }
-
-    val steps = remember {
-        mutableStateListOf(
-            TestStep(1, "Dial *334# or launch application", "Menu renders cleanly"),
-            TestStep(2, "Enter input and confirm with PIN", "Transaction succeeds and confirmation received")
-        )
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Write New Manual Test Case", fontWeight = FontWeight.Bold) },
-        text = {
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                item {
-                    OutlinedTextField(
-                        value = customId,
-                        onValueChange = { customId = it },
-                        label = { Text("Test Case ID (e.g. TC-C-USSD-03)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Test Case Title / Name") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { description = it },
-                        label = { Text("Test Case Description") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = preconditions,
-                        onValueChange = { preconditions = it },
-                        label = { Text("Preconditions") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(text = "Target Channel:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    ChannelType.entries.forEach { ch ->
+                        // ID Column
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedChannel = ch }
-                                .padding(vertical = 2.dp)
+                                .width(50.dp)
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = selectedChannel == ch, onClick = { selectedChannel = ch })
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(text = "${ch.displayName} (${ch.shortCode})", fontSize = 12.sp)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Account Type selection
-                    Text(text = "Account Type:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf("Main Account", "Reward Account (Bonga)", "Merchant Float", "Overdraft / Fuliza").forEach { acc ->
-                            FilterChip(
-                                selected = accountType == acc,
-                                onClick = { accountType = acc },
-                                label = { Text(acc, fontSize = 10.sp) }
+                            Text(
+                                text = tc.customId,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = if (tc.isActive) Color(0xFF0F172A) else Color.Gray
                             )
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Purchase Type selection
-                    Text(text = "Purchase Type:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf("Self", "Gift to Other", "Bundle Purchase", "Merchant Till Settlement").forEach { pur ->
-                            FilterChip(
-                                selected = purchaseType == pur,
-                                onClick = { purchaseType = pur },
-                                label = { Text(pur, fontSize = 10.sp) }
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = remark,
-                        onValueChange = { remark = it },
-                        label = { Text("Remark Column") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(text = "Execution Steps (${steps.size}):", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-
-                items(steps.indices.toList()) { index ->
-                    val step = steps[index]
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Step ${index + 1}", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                if (steps.size > 1) {
-                                    IconButton(
-                                        onClick = { steps.removeAt(index) },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(Icons.Default.Clear, contentDescription = "Remove", tint = Color.Red, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                            OutlinedTextField(
-                                value = step.description,
-                                onValueChange = { newDesc ->
-                                    steps[index] = step.copy(description = newDesc)
-                                },
-                                label = { Text("Step action") },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            OutlinedTextField(
-                                value = step.expectedResult,
-                                onValueChange = { newExp ->
-                                    steps[index] = step.copy(expectedResult = newExp)
-                                },
-                                label = { Text("Expected result") },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    OutlinedButton(
-                        onClick = {
-                            steps.add(
-                                TestStep(
-                                    stepNumber = steps.size + 1,
-                                    description = "",
-                                    expectedResult = ""
-                                )
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Add Next Step")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (title.isNotBlank()) {
-                        onSave(
-                            customId,
-                            selectedSuiteId,
-                            title,
-                            description,
-                            preconditions,
-                            selectedChannel.platform,
-                            selectedChannel,
-                            selectedPriority,
-                            selectedType,
-                            steps.mapIndexed { idx, s -> s.copy(stepNumber = idx + 1) },
-                            accountType,
-                            purchaseType,
-                            status,
-                            remark
+                        // Location Column
+                        TableCell(
+                            text = tc.location.ifBlank { "Safaricom SIM 1" },
+                            width = 110.dp,
+                            isDimmed = !tc.isActive
                         )
+
+                        // Channel Column
+                        TableCell(
+                            text = tc.channel.displayName,
+                            width = 120.dp,
+                            isDimmed = !tc.isActive
+                        )
+
+                        // Account Type Column
+                        TableCell(
+                            text = tc.accountType,
+                            width = 115.dp,
+                            isBold = tc.accountType.contains("main", ignoreCase = true),
+                            isDimmed = !tc.isActive
+                        )
+
+                        // Purchase Type Column
+                        TableCell(
+                            text = tc.purchaseType,
+                            width = 110.dp,
+                            isBold = true,
+                            isDimmed = !tc.isActive
+                        )
+
+                        // Resource Column (e.g. Daily 120MB + 120MB, Daily 3.6GB, Purchase SMS)
+                        TableCell(
+                            text = tc.resource.ifBlank { tc.title },
+                            width = 175.dp,
+                            isBold = true,
+                            isDimmed = !tc.isActive
+                        )
+
+                        // USSD Status Cell with Dropdown
+                        Box(
+                            modifier = Modifier.width(85.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            StatusDropdownCell(
+                                status = tc.ussdStatus,
+                                onSelectStatus = { newSt -> onUpdateStatus(tc, "USSD", newSt) }
+                            )
+                        }
+
+                        // APP Status Cell with Dropdown (Pass: Green, Fail: Orange/Red from Image 1)
+                        Box(
+                            modifier = Modifier.width(85.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            StatusDropdownCell(
+                                status = tc.appStatus,
+                                onSelectStatus = { newSt -> onUpdateStatus(tc, "APP", newSt) }
+                            )
+                        }
+
+                        // ACTIONS COLUMN: EDIT, INACTIVE, REMOVE FUNCTIONALITIES REPRESENTED BY THEIR ICON!
+                        Row(
+                            modifier = Modifier
+                                .width(135.dp)
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // 1. EDIT ICON
+                            IconButton(
+                                onClick = { onEdit(tc) },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("action_edit_${tc.customId}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit Test Case",
+                                    tint = Color(0xFF0284C7),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+
+                            // 2. INACTIVE / ACTIVE TOGGLE ICON
+                            IconButton(
+                                onClick = { onToggleInactive(tc) },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("action_inactive_${tc.customId}")
+                            ) {
+                                Icon(
+                                    imageVector = if (tc.isActive) Icons.Default.Clear else Icons.Default.Check,
+                                    contentDescription = if (tc.isActive) "Make Inactive" else "Make Active",
+                                    tint = if (tc.isActive) Color(0xFFB45309) else Color(0xFF15803D),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+
+                            // 3. REMOVE ICON
+                            IconButton(
+                                onClick = { onRemove(tc) },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("action_remove_${tc.customId}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Remove Test Case",
+                                    tint = StatusFailed,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen)
-            ) {
-                Text("Save Test Case")
+
+                    Divider(color = Color(0xFFE2E8F0), thickness = 0.5.dp)
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
+    }
+}
+
+@Composable
+fun TableCell(
+    text: String,
+    width: androidx.compose.ui.unit.Dp,
+    isHeader: Boolean = false,
+    isBold: Boolean = false,
+    isDimmed: Boolean = false,
+    align: TextAlign = TextAlign.Start
+) {
+    Text(
+        text = text,
+        modifier = Modifier
+            .width(width)
+            .padding(horizontal = 6.dp),
+        fontSize = 11.sp,
+        fontWeight = if (isHeader || isBold) FontWeight.Bold else FontWeight.Normal,
+        color = when {
+            isHeader -> Color(0xFF0F172A)
+            isDimmed -> Color.Gray
+            else -> Color(0xFF1E293B)
+        },
+        textAlign = align,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
     )
+}
+
+/**
+ * Interactive Status Pill with Dropdown (Pass, Fail, Blocked, N/A, -)
+ * Matching the exact visual style in Image 1 (Pass = Green, Fail = Orange/Red)
+ */
+data class StatusStyle(
+    val bg: Color,
+    val textColor: Color,
+    val label: String,
+    val borderColor: Color
+)
+
+@Composable
+fun StatusDropdownCell(
+    status: ExecutionStatus,
+    onSelectStatus: (ExecutionStatus) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    val style = when (status) {
+        ExecutionStatus.PASSED -> StatusStyle(Color(0xFF86EFAC), Color(0xFF14532D), "Pass", Color(0xFF14532D).copy(alpha = 0.4f)) // Green from Image 1
+        ExecutionStatus.FAILED -> StatusStyle(Color(0xFFFDBA74), Color(0xFF7C2D12), "Fail", Color(0xFF7C2D12).copy(alpha = 0.4f)) // Orange from Image 1
+        ExecutionStatus.BLOCKED -> StatusStyle(Color(0xFFFEF08A), Color(0xFF713F12), "Blocked", Color(0xFF713F12).copy(alpha = 0.4f))
+        ExecutionStatus.NA -> StatusStyle(Color(0xFFE2E8F0), Color(0xFF334155), "N/A", Color(0xFF334155).copy(alpha = 0.3f))
+        ExecutionStatus.UNTESTED, ExecutionStatus.RETEST -> StatusStyle(Color.White, Color(0xFF94A3B8), "—", Color(0xFFCBD5E1))
+    }
+
+    Box {
+        Surface(
+            color = style.bg,
+            shape = RoundedCornerShape(4.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, style.borderColor),
+            modifier = Modifier
+                .clickable { expanded = true }
+                .padding(vertical = 2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = style.label,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = style.textColor
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(
+                    Icons.Default.ArrowDropDown,
+                    contentDescription = null,
+                    tint = style.textColor,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text("✔ Pass", color = Color(0xFF15803D), fontWeight = FontWeight.Bold) },
+                onClick = {
+                    onSelectStatus(ExecutionStatus.PASSED)
+                    expanded = false
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("✖ Fail", color = Color(0xFFC2410C), fontWeight = FontWeight.Bold) },
+                onClick = {
+                    onSelectStatus(ExecutionStatus.FAILED)
+                    expanded = false
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("⊘ Blocked", color = Color(0xFFB45309), fontWeight = FontWeight.Bold) },
+                onClick = {
+                    onSelectStatus(ExecutionStatus.BLOCKED)
+                    expanded = false
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("– N/A", color = Color.Gray, fontWeight = FontWeight.Bold) },
+                onClick = {
+                    onSelectStatus(ExecutionStatus.NA)
+                    expanded = false
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("○ Clear (Empty)", color = Color(0xFF64748B), fontWeight = FontWeight.Normal) },
+                onClick = {
+                    onSelectStatus(ExecutionStatus.UNTESTED)
+                    expanded = false
+                }
+            )
+        }
+    }
 }

@@ -22,6 +22,7 @@ import com.example.data.model.TestStep
 import com.example.data.model.TestSuiteEntity
 import com.example.data.model.TestType
 import com.example.data.model.UserRole
+import com.example.data.remote.ChatGPTService
 import com.example.data.repository.TestTrackRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -81,6 +82,7 @@ data class DashboardSummary(
 class TestTrackViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: TestTrackRepository
+    private val chatGPTService = ChatGPTService()
     val projects: StateFlow<List<ProjectEntity>>
     val suites: StateFlow<List<TestSuiteEntity>>
     val testCases: StateFlow<List<TestCaseEntity>>
@@ -139,11 +141,24 @@ class TestTrackViewModel(application: Application) : AndroidViewModel(applicatio
             viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
         )
 
-        // Select default active project once available
+        // Select default active project once available and ensure On Hold category exists
         viewModelScope.launch {
             projects.collect { projList ->
                 if (_selectedProjectId.value == null && projList.isNotEmpty()) {
                     _selectedProjectId.value = projList.first().id
+                }
+                if (projList.isNotEmpty() && projList.none { it.status.equals("On Hold", ignoreCase = true) || it.status.equals("Onhold", ignoreCase = true) }) {
+                    repository.insertProject(
+                        ProjectEntity(
+                            name = "M-Pesa Global Remittance Integration",
+                            code = "GLOBAL-REMIT",
+                            description = "Cross-border remittance with Western Union & MoneyGram API compliance",
+                            targetRelease = "v1.5.0-HOLD",
+                            status = "On Hold",
+                            channel = "Consumer Platform (*334# & App)",
+                            createdBy = "admin@mpesa.qa"
+                        )
+                    )
                 }
             }
         }
@@ -379,119 +394,109 @@ class TestTrackViewModel(application: Application) : AndroidViewModel(applicatio
         signup(name, email, "123456", role, department)
     }
 
-    // AI & Document Test Case Generator
+    // Permission Requests Tracking
+    private val _permissionRequests = MutableStateFlow<Set<Long>>(emptySet())
+    val permissionRequests = _permissionRequests.asStateFlow()
+
+    fun requestPermission(projectId: Long) {
+        _permissionRequests.value = _permissionRequests.value + projectId
+    }
+
+    fun hasAccessToProject(project: ProjectEntity): Boolean {
+        val userEmail = _activeUser.value?.email ?: return false
+        if (project.createdBy.isBlank() || project.createdBy.equals(userEmail, ignoreCase = true)) {
+            return true
+        }
+        val userCases = testCases.value.filter { it.projectId == project.id && it.createdBy.equals(userEmail, ignoreCase = true) }
+        return userCases.isNotEmpty()
+    }
+
+    // AI & Document Test Case Generator for a specified Project Name
+    fun generateNewTestCases(
+        projectName: String,
+        description: String,
+        attachedFileName: String?,
+        targetPlatform: PlatformType,
+        onComplete: (projectId: Long, count: Int) -> Unit
+    ) {
+        viewModelScope.launch {
+            val creatorEmail = _activeUser.value?.email ?: "user@mpesa.qa"
+            val creatorName = _activeUser.value?.name ?: "QA Engineer"
+
+            // 1. Find or create the Project under the provided Project Name
+            val existingProj = projects.value.firstOrNull { it.name.equals(projectName.trim(), ignoreCase = true) }
+            val targetProjId: Long
+            val projCode: String
+            if (existingProj != null) {
+                targetProjId = existingProj.id
+                projCode = existingProj.code
+            } else {
+                val cleanCode = projectName.trim()
+                    .filter { it.isLetterOrDigit() }
+                    .take(6)
+                    .uppercase()
+                    .ifBlank { "PROJ-${System.currentTimeMillis() % 1000}" }
+                val newProj = ProjectEntity(
+                    name = projectName.trim(),
+                    code = cleanCode,
+                    description = description.ifBlank { "Project requirements and test cases generated for $projectName" },
+                    targetRelease = "v1.0.0",
+                    status = "Active",
+                    channel = targetPlatform.displayName,
+                    createdBy = creatorEmail
+                )
+                targetProjId = repository.insertProject(newProj)
+                projCode = cleanCode
+            }
+
+            // 2. Find or create Suite
+            val existingSuites = suites.value.filter { it.projectId == targetProjId }
+            val targetSuiteId = existingSuites.firstOrNull()?.id ?: repository.insertSuite(
+                TestSuiteEntity(
+                    projectId = targetProjId,
+                    name = "Core Functional & Integration Suite",
+                    description = "Automated test suite generated for $projectName",
+                    targetPlatform = targetPlatform
+                )
+            )
+
+            // 3. Generate test cases with ChatGPT AI strictly considering the user provided data
+            val generated = chatGPTService.generateTestCasesWithChatGPT(
+                projectName = projectName,
+                description = description,
+                attachmentLabel = attachedFileName,
+                targetPlatform = targetPlatform,
+                targetProjId = targetProjId,
+                targetSuiteId = targetSuiteId,
+                creatorEmail = creatorEmail
+            )
+
+            // Insert generated test cases
+            for (tc in generated) {
+                repository.insertTestCase(tc)
+            }
+
+            _selectedProjectId.value = targetProjId
+            _exportNotice.value = "Generated ${generated.size} in-scope test cases for project '$projectName'!"
+            onComplete(targetProjId, generated.size)
+        }
+    }
+
+    // AI & Document Test Case Generator (Legacy overload)
     fun generateTestCasesFromDocument(
         documentTitle: String,
         documentText: String,
         targetPlatform: PlatformType
     ) {
-        viewModelScope.launch {
-            val projId = _selectedProjectId.value ?: projects.value.firstOrNull()?.id ?: 1L
-            val currentSuites = suites.value.filter { it.projectId == projId }
-            val suiteId = currentSuites.firstOrNull()?.id ?: 1L
-            val creator = _activeUser.value?.name ?: "AI Document Analyzer"
-
-            val generated = mutableListOf<TestCaseEntity>()
-            val lower = documentText.lowercase()
-
-            val hasMerchant = targetPlatform == PlatformType.MERCHANT || lower.contains("merchant") || lower.contains("till") || lower.contains("paybill")
-            val hasConsumer = targetPlatform == PlatformType.CONSUMER || lower.contains("consumer") || lower.contains("send money") || lower.contains("p2p")
-
-            var counter = 1
-
-            if (hasConsumer || !hasMerchant) {
-                generated.add(
-                    TestCaseEntity(
-                        customId = "TC-BRD-C-USSD-${System.currentTimeMillis() % 1000 + counter++}",
-                        projectId = projId,
-                        suiteId = suiteId,
-                        title = "Verify USSD *334# Journey: $documentTitle",
-                        description = "Synthesized from Journey/BRD: Validates USSD menu traversal and telecom switch response under requirements: ${documentText.take(120)}",
-                        preconditions = "Active Safaricom IMSI, SIM toolkit registered with consumer wallet balance.",
-                        platform = PlatformType.CONSUMER,
-                        channel = ChannelType.CONSUMER_USSD,
-                        priority = Priority.CRITICAL,
-                        testType = TestType.FUNCTIONAL,
-                        steps = listOf(
-                            TestStep(1, "Dial *334# from mobile handset", "USSD main menu loads within 3s showing options"),
-                            TestStep(2, "Select transaction option according to $documentTitle spec", "Prompts for destination identifier and amount"),
-                            TestStep(3, "Input authorization PIN and confirm", "Hakikisha confirmation pop-up returned and SMS receipt delivered")
-                        ),
-                        createdBy = creator
-                    )
-                )
-
-                generated.add(
-                    TestCaseEntity(
-                        customId = "TC-BRD-C-APP-${System.currentTimeMillis() % 1000 + counter++}",
-                        projectId = projId,
-                        suiteId = suiteId,
-                        title = "Verify Consumer App Journey: $documentTitle",
-                        description = "Synthesized from Journey/BRD: Validates Mobile App UI rendering, biometric challenge, and API gateway response.",
-                        preconditions = "M-Pesa Consumer Mobile App installed with network data connection.",
-                        platform = PlatformType.CONSUMER,
-                        channel = ChannelType.CONSUMER_APP,
-                        priority = Priority.HIGH,
-                        testType = TestType.REGRESSION,
-                        steps = listOf(
-                            TestStep(1, "Launch M-Pesa App and complete biometric authentication", "User reaches home dashboard"),
-                            TestStep(2, "Trigger feature workflow specified in $documentTitle", "Input screen displays validated fields"),
-                            TestStep(3, "Submit transaction and verify animated success receipt", "Transaction code returned and ledger updated in real time")
-                        ),
-                        createdBy = creator
-                    )
-                )
-            }
-
-            if (hasMerchant || targetPlatform == PlatformType.MERCHANT) {
-                generated.add(
-                    TestCaseEntity(
-                        customId = "TC-BRD-M-USSD-${System.currentTimeMillis() % 1000 + counter++}",
-                        projectId = projId,
-                        suiteId = suiteId,
-                        title = "Verify Merchant USSD *234# Journey: $documentTitle",
-                        description = "Synthesized from Journey/BRD: Validates Merchant Till authorization and operator PIN over *234#.",
-                        preconditions = "Store Owner MSISDN registered with Safaricom Merchant Services.",
-                        platform = PlatformType.MERCHANT,
-                        channel = ChannelType.MERCHANT_USSD,
-                        priority = Priority.CRITICAL,
-                        testType = TestType.FUNCTIONAL,
-                        steps = listOf(
-                            TestStep(1, "Dial *234# -> Merchant Services", "Merchant till sub-menu loads"),
-                            TestStep(2, "Select Till Operation for $documentTitle", "Prompts for Operator ID and 4-digit PIN"),
-                            TestStep(3, "Confirm operation", "USSD flash response confirms ledger update")
-                        ),
-                        createdBy = creator
-                    )
-                )
-
-                generated.add(
-                    TestCaseEntity(
-                        customId = "TC-BRD-M-APP-${System.currentTimeMillis() % 1000 + counter++}",
-                        projectId = projId,
-                        suiteId = suiteId,
-                        title = "Verify Merchant Business App Journey: $documentTitle",
-                        description = "Synthesized from Journey/BRD: Validates store settlement, cashier permission, or export statement feature.",
-                        preconditions = "Merchant admin logged into M-Pesa for Business App.",
-                        platform = PlatformType.MERCHANT,
-                        channel = ChannelType.MERCHANT_APP,
-                        priority = Priority.HIGH,
-                        testType = TestType.SECURITY,
-                        steps = listOf(
-                            TestStep(1, "Open M-Pesa for Business App -> Store Management", "Displays active Till overview"),
-                            TestStep(2, "Perform action defined in $documentTitle", "Validates input and prompts for store admin approval"),
-                            TestStep(3, "Verify confirmation dialog and audit log", "Action audited in activity timeline")
-                        ),
-                        createdBy = creator
-                    )
-                )
-            }
-
-            for (tc in generated) {
-                repository.insertTestCase(tc)
-            }
-            _exportNotice.value = "Generated ${generated.size} accurate test cases from '$documentTitle'!"
-        }
+        val currentProj = projects.value.firstOrNull { it.id == _selectedProjectId.value }
+        val projName = currentProj?.name ?: "M-Pesa Generated Project"
+        generateNewTestCases(
+            projectName = projName,
+            description = documentText,
+            attachedFileName = documentTitle,
+            targetPlatform = targetPlatform,
+            onComplete = { _, _ -> }
+        )
     }
 
     // Project & Filter Controls
@@ -600,6 +605,45 @@ class TestTrackViewModel(application: Application) : AndroidViewModel(applicatio
                     updatedAt = System.currentTimeMillis()
                 )
             )
+        }
+    }
+
+    fun updateTestCaseChannelStatus(
+        testCase: TestCaseEntity,
+        channelColumn: String,
+        newStatus: ExecutionStatus
+    ) {
+        val updated = if (channelColumn.equals("USSD", ignoreCase = true)) {
+            val overall = if (newStatus == ExecutionStatus.FAILED || testCase.appStatus == ExecutionStatus.FAILED) ExecutionStatus.FAILED
+            else if (newStatus == ExecutionStatus.PASSED || testCase.appStatus == ExecutionStatus.PASSED) ExecutionStatus.PASSED
+            else newStatus
+            testCase.copy(
+                ussdStatus = newStatus,
+                status = overall,
+                updatedAt = System.currentTimeMillis()
+            )
+        } else {
+            val overall = if (newStatus == ExecutionStatus.FAILED || testCase.ussdStatus == ExecutionStatus.FAILED) ExecutionStatus.FAILED
+            else if (newStatus == ExecutionStatus.PASSED || testCase.ussdStatus == ExecutionStatus.PASSED) ExecutionStatus.PASSED
+            else newStatus
+            testCase.copy(
+                appStatus = newStatus,
+                status = overall,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        viewModelScope.launch {
+            repository.updateTestCase(updated)
+        }
+    }
+
+    fun toggleTestCaseActiveStatus(testCase: TestCaseEntity) {
+        val updated = testCase.copy(
+            isActive = !testCase.isActive,
+            updatedAt = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            repository.updateTestCase(updated)
         }
     }
 

@@ -63,10 +63,11 @@ enum class TestType(val label: String) {
 }
 
 enum class ExecutionStatus(val label: String) {
-    UNTESTED("Untested"),
-    PASSED("Passed"),
-    FAILED("Failed"),
+    PASSED("Pass"),
+    FAILED("Fail"),
     BLOCKED("Blocked"),
+    NA("N/A"),
+    UNTESTED("Untested"),
     RETEST("Retest")
 }
 
@@ -115,6 +116,9 @@ data class ProjectEntity(
     val code: String,
     val description: String,
     val targetRelease: String,
+    val status: String = "Active", // "Active", "In Testing", "Completed", "Blocked"
+    val channel: String = "Consumer & Merchant (USSD & App)",
+    val createdBy: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -144,7 +148,12 @@ data class TestCaseEntity(
     val steps: List<TestStep>,
     val accountType: String = "Main Account", // Main Account, Reward Account, Merchant Float, etc.
     val purchaseType: String = "Self",       // Self, Gift, Bundle, etc.
+    val location: String = "Safaricom SIM 1",// Location column from Image 1
+    val resource: String = "",               // Resource column from Image 1 (e.g. Daily 120MB + 120MB)
+    val ussdStatus: ExecutionStatus = ExecutionStatus.UNTESTED,     // Empty by default for user to fill while running
+    val appStatus: ExecutionStatus = ExecutionStatus.UNTESTED,      // Empty by default for user to fill while running
     val status: ExecutionStatus = ExecutionStatus.UNTESTED,
+    val isActive: Boolean = true,             // Active / Inactive toggle
     val remark: String = "",
     val createdBy: String,
     val createdAt: Long = System.currentTimeMillis(),

@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,22 +23,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CompareArrows
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Store
-import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
@@ -41,57 +40,112 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.model.ChannelType
-import com.example.data.model.PlatformType
-import com.example.ui.ChannelMetric
-import com.example.ui.DashboardSummary
-import com.example.ui.ReadinessStatus
+import com.example.data.model.ProjectEntity
 import com.example.ui.TestTrackViewModel
-import com.example.ui.components.ChannelBadge
-import com.example.ui.components.MultiSegmentProgressBar
 import com.example.ui.theme.ChannelConsumerApp
-import com.example.ui.theme.ChannelConsumerUssd
 import com.example.ui.theme.ChannelMerchantApp
-import com.example.ui.theme.ChannelMerchantUssd
 import com.example.ui.theme.MpesaGreen
-import com.example.ui.theme.StatusBlocked
-import com.example.ui.theme.StatusFailed
-import com.example.ui.theme.StatusPassed
+
+/**
+ * Three Project Status Categories requested for the Dashboard statistics diagram:
+ * 1. Ongoing Project (Active, In Testing, In Progress)
+ * 2. Completed Project (Completed, QA Signed-off, Released)
+ * 3. Onhold Project (On Hold, Blocked, Paused, Pending)
+ */
+enum class ProjectCategoryType(
+    val title: String,
+    val color: Color,
+    val lightBgColor: Color,
+    val description: String
+) {
+    ONGOING(
+        title = "Ongoing Project",
+        color = Color(0xFF0284C7),         // Sky Blue
+        lightBgColor = Color(0xFFE0F2FE),  // Very light blue
+        description = "Active testing & test run cycles"
+    ),
+    COMPLETED(
+        title = "Completed Project",
+        color = Color(0xFF10B981),         // M-Pesa Emerald
+        lightBgColor = Color(0xFFD1FAE5),  // Very light green
+        description = "QA signed-off & release ready"
+    ),
+    ONHOLD(
+        title = "Onhold Project",
+        color = Color(0xFFF59E0B),         // Warm Amber
+        lightBgColor = Color(0xFFFEF3C7),  // Very light amber
+        description = "Blocked or awaiting dependencies"
+    );
+
+    companion object {
+        fun fromProjectStatus(status: String): ProjectCategoryType {
+            val s = status.trim().lowercase()
+            return when {
+                s == "completed" || s == "released" || s == "done" || s == "closed" -> COMPLETED
+                s == "on hold" || s == "onhold" || s == "blocked" || s == "paused" || s == "hold" -> ONHOLD
+                else -> ONGOING // "active", "in testing", "in progress", etc.
+            }
+        }
+    }
+}
 
 @Composable
 fun DashboardScreen(
     viewModel: TestTrackViewModel,
     onNavigateToTestCases: (String?) -> Unit,
-    onNavigateToRuns: () -> Unit,
-    onNavigateToDefects: (String?) -> Unit,
+    onNavigateToRuns: () -> Unit = {},
+    onNavigateToDefects: (String?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val summary by viewModel.dashboardSummary.collectAsStateWithLifecycle()
     val projects by viewModel.projects.collectAsStateWithLifecycle()
-    val testRuns by viewModel.testRuns.collectAsStateWithLifecycle()
-    val selectedProjectId by viewModel.selectedProjectId.collectAsStateWithLifecycle()
-    val selectedRunId by viewModel.selectedRunId.collectAsStateWithLifecycle()
+    val testCases by viewModel.testCases.collectAsStateWithLifecycle()
 
-    val currentProject = projects.firstOrNull { it.id == selectedProjectId }
-    val currentRun = testRuns.firstOrNull { it.id == selectedRunId }
-    val activeUser by viewModel.activeUser.collectAsStateWithLifecycle()
+    // Categorization
+    val ongoingProjects = remember(projects) {
+        projects.filter { ProjectCategoryType.fromProjectStatus(it.status) == ProjectCategoryType.ONGOING }
+    }
+    val completedProjects = remember(projects) {
+        projects.filter { ProjectCategoryType.fromProjectStatus(it.status) == ProjectCategoryType.COMPLETED }
+    }
+    val onholdProjects = remember(projects) {
+        projects.filter { ProjectCategoryType.fromProjectStatus(it.status) == ProjectCategoryType.ONHOLD }
+    }
+
+    val totalProjectsCount = projects.size
+
+    // Selected filter for interactive inspection
+    var selectedFilterCategory by remember { mutableStateOf<ProjectCategoryType?>(null) }
+
+    val displayedProjects = remember(projects, selectedFilterCategory) {
+        if (selectedFilterCategory == null) {
+            projects
+        } else {
+            projects.filter { ProjectCategoryType.fromProjectStatus(it.status) == selectedFilterCategory }
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -100,144 +154,7 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Welcome & Quick Action Bar
-        item {
-            ElevatedCard(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Welcome, ${activeUser?.name ?: "QA Engineer"}! 👋",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${activeUser?.role?.label ?: "QA Tester"} • ${activeUser?.department ?: "Channels QA"}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Surface(
-                            color = MpesaGreen.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = "Sprint Active",
-                                color = MpesaGreen,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = "Quick Actions:",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            color = Color(0xFFF0FDF4),
-                            shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MpesaGreen.copy(alpha = 0.3f)),
-                            modifier = Modifier.clickable { onNavigateToTestCases(null) }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = MpesaGreen, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Upload Journey BRD", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MpesaGreen)
-                            }
-                        }
-
-                        Surface(
-                            color = Color(0xFFEFF6FF),
-                            shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3B82F6).copy(alpha = 0.3f)),
-                            modifier = Modifier.clickable { onNavigateToRuns() }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color(0xFF1D4ED8), modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Execute Test Runs", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
-                            }
-                        }
-
-                        Surface(
-                            color = Color(0xFFFFF1F2),
-                            shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, StatusFailed.copy(alpha = 0.3f)),
-                            modifier = Modifier.clickable { onNavigateToDefects(null) }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Default.BugReport, contentDescription = null, tint = StatusFailed, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Triage Defects", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StatusFailed)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 1. Release Readiness Banner
-        item {
-            ReleaseReadinessCard(summary.readiness, currentProject?.targetRelease ?: "v4.14.0")
-        }
-
-        // 2. Project & Test Run Selectors
-        item {
-            ProjectAndRunSelector(
-                projects = projects,
-                selectedProjectId = selectedProjectId,
-                testRuns = testRuns,
-                selectedRunId = selectedRunId,
-                onSelectProject = { viewModel.selectProject(it) },
-                onSelectRun = { viewModel.selectRun(it) }
-            )
-        }
-
-        // 3. Top KPI Metric Cards Grid
-        item {
-            KpiOverviewCards(summary = summary)
-        }
-
-        // 4. Consumer vs Merchant Head-to-Head Comparison Card
-        item {
-            PlatformComparisonCard(summary = summary)
-        }
-
-        // 5. Section Header for Channels
+        // 1. Dashboard Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -246,190 +163,302 @@ fun DashboardScreen(
             ) {
                 Column {
                     Text(
-                        text = "M-Pesa 4-Channel Matrix",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = "Project Statistics",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Consumer (USSD & App) vs Merchant (USSD & App)",
+                        text = "Ongoing, Completed & Onhold Project Breakdown",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(onClick = { onNavigateToTestCases(null) }) {
-                    Text("All Tests", fontSize = 12.sp)
-                    Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
-                }
-            }
-        }
-
-        // 6. The 4 Channels Cards
-        item {
-            ChannelCardsGrid(
-                channelMetrics = summary.channelMetrics,
-                onSelectChannel = { channel ->
-                    onNavigateToTestCases(channel.name)
-                }
-            )
-        }
-
-        // 7. Defect Density & Actionable Alerts
-        item {
-            DefectSummaryCard(
-                summary = summary,
-                onViewBugs = { onNavigateToDefects(null) }
-            )
-        }
-    }
-}
-
-@Composable
-fun ReleaseReadinessCard(readiness: ReadinessStatus, releaseTag: String) {
-    val (bgColor, borderColor, icon, statusText, subText) = when (readiness) {
-        ReadinessStatus.APPROVED_FOR_RELEASE -> Quintuple(
-            Color(0xFFE8F5E9),
-            MpesaGreen,
-            Icons.Default.ThumbUp,
-            "Release Sign-Off: READY FOR DEPLOYMENT",
-            "Target $releaseTag meets quality gates across all Consumer & Merchant channels."
-        )
-        ReadinessStatus.AT_RISK_DEFECTS_PENDING -> Quintuple(
-            Color(0xFFFFF8E1),
-            Color(0xFFFFA000),
-            Icons.Default.Warning,
-            "Release Sign-Off: AT RISK - TEST CYCLE ACTIVE",
-            "Pass threshold < 90% or open non-critical defects pending verification for $releaseTag."
-        )
-        ReadinessStatus.BLOCKED_CRITICAL_FAILURES -> Quintuple(
-            Color(0xFFFFEBEE),
-            StatusFailed,
-            Icons.Default.Error,
-            "Release Sign-Off: BLOCKED BY CRITICAL DEFECTS",
-            "Urgent: P1/P2 failures active on M-Pesa USSD/App channel gateways. Do not ship $releaseTag."
-        )
-        ReadinessStatus.INSUFFICIENT_EXECUTION -> Quintuple(
-            Color(0xFFE0F2F1),
-            Color(0xFF00796B),
-            Icons.Default.Info,
-            "Testing Cycle In Progress",
-            "Test cases currently being executed for release $releaseTag."
-        )
-    }
-
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = bgColor),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.5.dp, borderColor.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(borderColor.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = borderColor, modifier = Modifier.size(24.dp))
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = statusText,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = borderColor
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subText,
-                    fontSize = 12.sp,
-                    color = Color(0xFF37474F)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun ProjectAndRunSelector(
-    projects: List<com.example.data.model.ProjectEntity>,
-    selectedProjectId: Long?,
-    testRuns: List<com.example.data.model.TestRunEntity>,
-    selectedRunId: Long?,
-    onSelectProject: (Long) -> Unit,
-    onSelectRun: (Long?) -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = "Target Project Scope:",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                projects.forEach { proj ->
-                    val isSelected = proj.id == selectedProjectId
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectProject(proj.id) },
-                        label = {
-                            Text(
-                                text = "${proj.code} (${proj.targetRelease})",
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MpesaGreen.copy(alpha = 0.15f),
-                            selectedLabelColor = MpesaGreen
-                        )
+                Surface(
+                    color = MpesaGreen.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "$totalProjectsCount Total Projects",
+                        color = MpesaGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Divider(color = MaterialTheme.colorScheme.surfaceVariant)
-            Spacer(modifier = Modifier.height(10.dp))
+        // 2. MAIN PROJECT STATISTICS IN DIAGRAM (Circular Donut Chart)
+        item {
+            ElevatedCard(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("project_statistics_diagram_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Status Distribution Diagram",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "Live Metrics",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
 
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Donut Chart Canvas
+                    ProjectStatusDonutDiagram(
+                        ongoingCount = ongoingProjects.size,
+                        completedCount = completedProjects.size,
+                        onholdCount = onholdProjects.size,
+                        totalCount = totalProjectsCount,
+                        selectedCategory = selectedFilterCategory,
+                        onSelectCategory = { cat ->
+                            selectedFilterCategory = if (selectedFilterCategory == cat) null else cat
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // Diagram Legend & Quick Taps
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DiagramLegendItem(
+                            label = "Ongoing",
+                            count = ongoingProjects.size,
+                            percent = if (totalProjectsCount > 0) (ongoingProjects.size * 100) / totalProjectsCount else 0,
+                            color = ProjectCategoryType.ONGOING.color,
+                            isSelected = selectedFilterCategory == ProjectCategoryType.ONGOING,
+                            onClick = {
+                                selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.ONGOING) null else ProjectCategoryType.ONGOING
+                            }
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        DiagramLegendItem(
+                            label = "Completed",
+                            count = completedProjects.size,
+                            percent = if (totalProjectsCount > 0) (completedProjects.size * 100) / totalProjectsCount else 0,
+                            color = ProjectCategoryType.COMPLETED.color,
+                            isSelected = selectedFilterCategory == ProjectCategoryType.COMPLETED,
+                            onClick = {
+                                selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.COMPLETED) null else ProjectCategoryType.COMPLETED
+                            }
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        DiagramLegendItem(
+                            label = "Onhold",
+                            count = onholdProjects.size,
+                            percent = if (totalProjectsCount > 0) (onholdProjects.size * 100) / totalProjectsCount else 0,
+                            color = ProjectCategoryType.ONHOLD.color,
+                            isSelected = selectedFilterCategory == ProjectCategoryType.ONHOLD,
+                            onClick = {
+                                selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.ONHOLD) null else ProjectCategoryType.ONHOLD
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. THREE DETAILED STATISTIC CARDS (Ongoing, Completed, Onhold)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Ongoing Project Stat Card
+                val ongoingPct = if (totalProjectsCount > 0) (ongoingProjects.size * 100) / totalProjectsCount else 0
+                ProjectStatMetricCard(
+                    category = ProjectCategoryType.ONGOING,
+                    count = ongoingProjects.size,
+                    percentage = ongoingPct,
+                    isSelected = selectedFilterCategory == ProjectCategoryType.ONGOING,
+                    testTag = "stat_card_ongoing",
+                    onClick = {
+                        selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.ONGOING) null else ProjectCategoryType.ONGOING
+                    }
+                )
+
+                // Completed Project Stat Card
+                val completedPct = if (totalProjectsCount > 0) (completedProjects.size * 100) / totalProjectsCount else 0
+                ProjectStatMetricCard(
+                    category = ProjectCategoryType.COMPLETED,
+                    count = completedProjects.size,
+                    percentage = completedPct,
+                    isSelected = selectedFilterCategory == ProjectCategoryType.COMPLETED,
+                    testTag = "stat_card_completed",
+                    onClick = {
+                        selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.COMPLETED) null else ProjectCategoryType.COMPLETED
+                    }
+                )
+
+                // Onhold Project Stat Card
+                val onholdPct = if (totalProjectsCount > 0) (onholdProjects.size * 100) / totalProjectsCount else 0
+                ProjectStatMetricCard(
+                    category = ProjectCategoryType.ONHOLD,
+                    count = onholdProjects.size,
+                    percentage = onholdPct,
+                    isSelected = selectedFilterCategory == ProjectCategoryType.ONHOLD,
+                    testTag = "stat_card_onhold",
+                    onClick = {
+                        selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.ONHOLD) null else ProjectCategoryType.ONHOLD
+                    }
+                )
+            }
+        }
+
+        // 4. CHANNEL PLATFORM DISTRIBUTION DIAGRAM (Consumer vs Merchant)
+        item {
+            ElevatedCard(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("channel_distribution_diagram")
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Channel Platform Distribution",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Distribution across Consumer (*334# & App) and Merchant (*234# & App) channels",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    val consumerCount = projects.count { it.channel.contains("Consumer", ignoreCase = true) }
+                    val merchantCount = projects.count { it.channel.contains("Merchant", ignoreCase = true) }
+                    val totalChannelAllocated = (consumerCount + merchantCount).coerceAtLeast(1)
+
+                    val consumerPct = (consumerCount * 100) / totalChannelAllocated
+                    val merchantPct = (merchantCount * 100) / totalChannelAllocated
+
+                    // Channel Segmented Progress Bar Diagram
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xFFE2E8F0))
+                    ) {
+                        if (consumerCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(consumerCount.toFloat())
+                                    .fillMaxSize()
+                                    .background(ChannelConsumerApp)
+                            )
+                        }
+                        if (merchantCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(merchantCount.toFloat())
+                                    .fillMaxSize()
+                                    .background(ChannelMerchantApp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(ChannelConsumerApp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Consumer Platform: $consumerCount Projects ($consumerPct%)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ChannelConsumerApp
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(ChannelMerchantApp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Merchant Platform: $merchantCount Projects ($merchantPct%)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ChannelMerchantApp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. INTERACTIVE CATEGORY INSPECTOR (Compact Table/List)
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Test Run Cycle:",
-                    fontSize = 11.sp,
+                    text = "Project Category Inspector",
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onBackground
                 )
-                if (selectedRunId != null) {
+
+                if (selectedFilterCategory != null) {
                     Text(
-                        text = "Filtered by Run",
+                        text = "Clear Filter ✕",
                         fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
                         color = MpesaGreen,
-                        fontWeight = FontWeight.SemiBold
+                        modifier = Modifier.clickable { selectedFilterCategory = null }
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        // Filter Chips Row
+        item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -437,470 +466,474 @@ fun ProjectAndRunSelector(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
-                    selected = selectedRunId == null,
-                    onClick = { onSelectRun(null) },
-                    label = { Text("All Test Cycles", fontSize = 11.sp) }
-                )
-                testRuns.forEach { run ->
-                    val isSelected = run.id == selectedRunId
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectRun(run.id) },
-                        label = {
-                            Text(
-                                text = run.name.take(24) + if (run.name.length > 24) "..." else "",
-                                fontSize = 11.sp
-                            )
-                        }
+                    selected = selectedFilterCategory == null,
+                    onClick = { selectedFilterCategory = null },
+                    label = { Text("All ($totalProjectsCount)", fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MpesaGreen,
+                        selectedLabelColor = Color.White
                     )
-                }
+                )
+
+                FilterChip(
+                    selected = selectedFilterCategory == ProjectCategoryType.ONGOING,
+                    onClick = {
+                        selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.ONGOING) null else ProjectCategoryType.ONGOING
+                    },
+                    label = { Text("Ongoing (${ongoingProjects.size})", fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ProjectCategoryType.ONGOING.color,
+                        selectedLabelColor = Color.White
+                    )
+                )
+
+                FilterChip(
+                    selected = selectedFilterCategory == ProjectCategoryType.COMPLETED,
+                    onClick = {
+                        selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.COMPLETED) null else ProjectCategoryType.COMPLETED
+                    },
+                    label = { Text("Completed (${completedProjects.size})", fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ProjectCategoryType.COMPLETED.color,
+                        selectedLabelColor = Color.White
+                    )
+                )
+
+                FilterChip(
+                    selected = selectedFilterCategory == ProjectCategoryType.ONHOLD,
+                    onClick = {
+                        selectedFilterCategory = if (selectedFilterCategory == ProjectCategoryType.ONHOLD) null else ProjectCategoryType.ONHOLD
+                    },
+                    label = { Text("Onhold (${onholdProjects.size})", fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ProjectCategoryType.ONHOLD.color,
+                        selectedLabelColor = Color.White
+                    )
+                )
             }
         }
-    }
-}
 
-@Composable
-fun KpiOverviewCards(summary: DashboardSummary) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Overall Pass Rate
-        ElevatedCard(
-            modifier = Modifier
-                .weight(1f)
-                .testTag("metric_pass_rate"),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text("Pass Rate", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${summary.overallPassRate}%",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (summary.overallPassRate >= 80) StatusPassed else StatusFailed
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { summary.overallPassRate / 100f },
-                    color = if (summary.overallPassRate >= 80) StatusPassed else StatusFailed,
-                    trackColor = Color(0xFFE0E0E0),
+        // Compact Project Table/List based on selected category
+        if (displayedProjects.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier.padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No projects match the selected category.",
+                            color = Color.Gray,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        } else {
+            items(displayedProjects, key = { it.id }) { proj ->
+                val casesForProj = testCases.filter { it.projectId == proj.id }
+                val cat = ProjectCategoryType.fromProjectStatus(proj.status)
+
+                OutlinedCard(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${summary.passed} passed of ${summary.passed + summary.failed + summary.blocked}",
-                    fontSize = 10.sp,
-                    color = Color.Gray
-                )
-            }
-        }
-
-        // Executed / Total Tests
-        ElevatedCard(
-            modifier = Modifier
-                .weight(1f)
-                .testTag("metric_total_tests"),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text("Total Tests", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${summary.totalCases}",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                MultiSegmentProgressBar(
-                    passed = summary.passed,
-                    failed = summary.failed,
-                    blocked = summary.blocked,
-                    untested = summary.untested,
-                    modifier = Modifier.height(6.dp)
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${summary.failed} failed • ${summary.blocked} blocked",
-                    fontSize = 10.sp,
-                    color = StatusFailed
-                )
-            }
-        }
-
-        // Open Defects
-        ElevatedCard(
-            modifier = Modifier
-                .weight(1f)
-                .testTag("metric_open_bugs"),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text("Open Defects", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${summary.openDefectsCount}",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (summary.criticalDefectsCount > 0) StatusFailed else Color(0xFFE65100)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    color = if (summary.criticalDefectsCount > 0) Color(0xFFFFEBEE) else Color(0xFFFFF3E0),
-                    shape = RoundedCornerShape(4.dp)
+                        .clickable {
+                            viewModel.selectProject(proj.id)
+                            onNavigateToTestCases(null)
+                        }
+                        .testTag("dashboard_project_row_${proj.code}")
                 ) {
-                    Text(
-                        text = "${summary.criticalDefectsCount} Critical/P1",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (summary.criticalDefectsCount > 0) StatusFailed else Color(0xFFE65100),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(cat.color)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = proj.name,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = proj.code,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Channel: ${proj.channel} • ${casesForProj.size} Test Cases",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = cat.lightBgColor,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = proj.status,
+                                color = cat.color,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Direct Navigation Button to Test Cases
+        item {
+            Button(
+                onClick = { onNavigateToTestCases(null) },
+                colors = ButtonDefaults.buttonColors(containerColor = MpesaGreen),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .testTag("dashboard_manage_test_cases_button")
+            ) {
+                Text(
+                    text = "Manage Test Cases in Test Cases Tab →",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Modern Jetpack Compose Canvas Donut Chart for:
+ * Ongoing Project, Completed Project, Onhold Project
+ */
+@Composable
+fun ProjectStatusDonutDiagram(
+    ongoingCount: Int,
+    completedCount: Int,
+    onholdCount: Int,
+    totalCount: Int,
+    selectedCategory: ProjectCategoryType?,
+    onSelectCategory: (ProjectCategoryType) -> Unit
+) {
+    val animatedProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(ongoingCount, completedCount, onholdCount, totalCount) {
+        animatedProgress.snapTo(0f)
+        animatedProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .size(190.dp)
+            .testTag("project_statistics_donut_chart"),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 22.dp.toPx()
+            val canvasSize = size.minDimension
+            val radius = (canvasSize - strokeWidth) / 2f
+            val centerOffset = Offset(size.width / 2f, size.height / 2f)
+            val arcSize = Size(radius * 2f, radius * 2f)
+            val topLeft = Offset(centerOffset.x - radius, centerOffset.y - radius)
+
+            // Background base track
+            drawArc(
+                color = Color(0xFFF1F5F9),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth)
+            )
+
+            if (totalCount > 0) {
+                var currentAngle = -90f // Start from 12 o'clock
+
+                val ongoingSweep = (ongoingCount.toFloat() / totalCount) * 360f * animatedProgress.value
+                val completedSweep = (completedCount.toFloat() / totalCount) * 360f * animatedProgress.value
+                val onholdSweep = (onholdCount.toFloat() / totalCount) * 360f * animatedProgress.value
+
+                val hasMultipleSegments = listOf(ongoingCount, completedCount, onholdCount).count { it > 0 } > 1
+                val gap = if (hasMultipleSegments) 4f else 0f
+
+                // Draw Ongoing segment
+                if (ongoingCount > 0 && ongoingSweep > gap) {
+                    val color = if (selectedCategory == null || selectedCategory == ProjectCategoryType.ONGOING) {
+                        ProjectCategoryType.ONGOING.color
+                    } else {
+                        ProjectCategoryType.ONGOING.color.copy(alpha = 0.25f)
+                    }
+                    drawArc(
+                        color = color,
+                        startAngle = currentAngle + (gap / 2f),
+                        sweepAngle = (ongoingSweep - gap).coerceAtLeast(1f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    )
+                }
+                currentAngle += (ongoingCount.toFloat() / totalCount) * 360f * animatedProgress.value
+
+                // Draw Completed segment
+                if (completedCount > 0 && completedSweep > gap) {
+                    val color = if (selectedCategory == null || selectedCategory == ProjectCategoryType.COMPLETED) {
+                        ProjectCategoryType.COMPLETED.color
+                    } else {
+                        ProjectCategoryType.COMPLETED.color.copy(alpha = 0.25f)
+                    }
+                    drawArc(
+                        color = color,
+                        startAngle = currentAngle + (gap / 2f),
+                        sweepAngle = (completedSweep - gap).coerceAtLeast(1f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    )
+                }
+                currentAngle += (completedCount.toFloat() / totalCount) * 360f * animatedProgress.value
+
+                // Draw Onhold segment
+                if (onholdCount > 0 && onholdSweep > gap) {
+                    val color = if (selectedCategory == null || selectedCategory == ProjectCategoryType.ONHOLD) {
+                        ProjectCategoryType.ONHOLD.color
+                    } else {
+                        ProjectCategoryType.ONHOLD.color.copy(alpha = 0.25f)
+                    }
+                    drawArc(
+                        color = color,
+                        startAngle = currentAngle + (gap / 2f),
+                        sweepAngle = (onholdSweep - gap).coerceAtLeast(1f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                     )
                 }
             }
         }
-    }
-}
 
-@Composable
-fun PlatformComparisonCard(summary: DashboardSummary) {
-    ElevatedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("platform_comparison_card"),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    Icons.Default.CompareArrows,
-                    contentDescription = null,
-                    tint = MpesaGreen,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Consumer vs Merchant Platform Breakdown",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
+        // Center Content of Donut
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            val centerCount = when (selectedCategory) {
+                ProjectCategoryType.ONGOING -> ongoingCount
+                ProjectCategoryType.COMPLETED -> completedCount
+                ProjectCategoryType.ONHOLD -> onholdCount
+                null -> totalCount
             }
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Consumer Platform Side
-                Card(
-                    modifier = Modifier.weight(1f),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF0FDF4)),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.PhoneAndroid,
-                                contentDescription = null,
-                                tint = ChannelConsumerApp,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Consumer Platform",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ChannelConsumerApp
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "${summary.consumerPlatform.passRatePercentage}%",
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ChannelConsumerApp
-                            )
-                            Text(
-                                text = "${summary.consumerPlatform.passed}/${summary.consumerPlatform.totalExecutions} passed",
-                                fontSize = 11.sp,
-                                color = Color.Gray
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        LinearProgressIndicator(
-                            progress = { summary.consumerPlatform.passRatePercentage / 100f },
-                            color = ChannelConsumerApp,
-                            trackColor = Color(0xFFDCFCE7),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "${summary.consumerPlatform.failed} failed • ${summary.consumerPlatform.openDefectsCount} open bugs",
-                            fontSize = 10.sp,
-                            color = if (summary.consumerPlatform.failed > 0) StatusFailed else Color.Gray
-                        )
-                    }
-                }
-
-                // Merchant Platform Side
-                Card(
-                    modifier = Modifier.weight(1f),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFAF5FF)),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.Store,
-                                contentDescription = null,
-                                tint = ChannelMerchantApp,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Merchant Platform",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ChannelMerchantApp
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "${summary.merchantPlatform.passRatePercentage}%",
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ChannelMerchantApp
-                            )
-                            Text(
-                                text = "${summary.merchantPlatform.passed}/${summary.merchantPlatform.totalExecutions} passed",
-                                fontSize = 11.sp,
-                                color = Color.Gray
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        LinearProgressIndicator(
-                            progress = { summary.merchantPlatform.passRatePercentage / 100f },
-                            color = ChannelMerchantApp,
-                            trackColor = Color(0xFFF3E8FF),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "${summary.merchantPlatform.failed} failed • ${summary.merchantPlatform.openDefectsCount} open bugs",
-                            fontSize = 10.sp,
-                            color = if (summary.merchantPlatform.failed > 0) StatusFailed else Color.Gray
-                        )
-                    }
-                }
+            val centerLabel = when (selectedCategory) {
+                ProjectCategoryType.ONGOING -> "Ongoing"
+                ProjectCategoryType.COMPLETED -> "Completed"
+                ProjectCategoryType.ONHOLD -> "Onhold"
+                null -> "Projects"
             }
-        }
-    }
-}
+            val centerColor = when (selectedCategory) {
+                ProjectCategoryType.ONGOING -> ProjectCategoryType.ONGOING.color
+                ProjectCategoryType.COMPLETED -> ProjectCategoryType.COMPLETED.color
+                ProjectCategoryType.ONHOLD -> ProjectCategoryType.ONHOLD.color
+                null -> MaterialTheme.colorScheme.onSurface
+            }
 
-@Composable
-fun ChannelCardsGrid(
-    channelMetrics: Map<ChannelType, ChannelMetric>,
-    onSelectChannel: (ChannelType) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ChannelType.entries.forEach { channel ->
-            val metric = channelMetrics[channel]
-            ChannelMetricCard(
-                channel = channel,
-                metric = metric,
-                onClick = { onSelectChannel(channel) }
+            Text(
+                text = "$centerCount",
+                fontSize = 32.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = centerColor
+            )
+            Text(
+                text = centerLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
 
+/**
+ * Clickable Legend Pill under Diagram
+ */
 @Composable
-fun ChannelMetricCard(
-    channel: ChannelType,
-    metric: ChannelMetric?,
+fun DiagramLegendItem(
+    label: String,
+    count: Int,
+    percent: Int,
+    color: Color,
+    isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val passed = metric?.passed ?: 0
-    val failed = metric?.failed ?: 0
-    val blocked = metric?.blocked ?: 0
-    val untested = metric?.untested ?: 0
-    val passRate = metric?.passRatePercentage ?: 0
-    val openDefects = metric?.openDefectsCount ?: 0
-    val criticalDefects = metric?.criticalDefectsCount ?: 0
+    Surface(
+        color = if (isSelected) color.copy(alpha = 0.15f) else Color.Transparent,
+        shape = RoundedCornerShape(8.dp),
+        border = if (isSelected) androidx.compose.foundation.BorderStroke(1.5.dp, color) else null,
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Column {
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = color
+                )
+                Text(
+                    text = "$count ($percent%)",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 
-    OutlinedCard(
+/**
+ * Detailed Metric Card for each Project Category:
+ * Ongoing Project, Completed Project, Onhold Project
+ */
+@Composable
+fun ProjectStatMetricCard(
+    category: ProjectCategoryType,
+    count: Int,
+    percentage: Int,
+    isSelected: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val icon = when (category) {
+        ProjectCategoryType.ONGOING -> Icons.Default.PlayArrow
+        ProjectCategoryType.COMPLETED -> Icons.Default.CheckCircle
+        ProjectCategoryType.ONHOLD -> Icons.Default.Warning
+    }
+
+    ElevatedCard(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = if (isSelected) category.lightBgColor else MaterialTheme.colorScheme.surface
+        ),
         modifier = Modifier
             .fillMaxWidth()
+            .border(
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) category.color else MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp)
+            )
             .clickable { onClick() }
-            .testTag("channel_card_${channel.name}"),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+            .testTag(testTag)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
-                ChannelBadge(channel = channel)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "$passRate%",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = when {
-                            passRate >= 90 -> StatusPassed
-                            passRate >= 70 -> Color(0xFFE65100)
-                            else -> StatusFailed
-                        }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(category.lightBgColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = category.title,
+                        tint = category.color,
+                        modifier = Modifier.size(24.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column {
                     Text(
-                        text = "pass",
+                        text = category.title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = category.description,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = channel.description,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-            MultiSegmentProgressBar(
-                passed = passed,
-                failed = failed,
-                blocked = blocked,
-                untested = untested
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "✔ $passed", fontSize = 11.sp, color = StatusPassed, fontWeight = FontWeight.SemiBold)
-                    Text(text = "✖ $failed", fontSize = 11.sp, color = StatusFailed, fontWeight = FontWeight.SemiBold)
-                    Text(text = "⊘ $blocked", fontSize = 11.sp, color = StatusBlocked, fontWeight = FontWeight.SemiBold)
-                    Text(text = "◌ $untested", fontSize = 11.sp, color = Color.Gray)
-                }
-
-                if (openDefects > 0) {
-                    Surface(
-                        color = if (criticalDefects > 0) Color(0xFFFFEBEE) else Color(0xFFFFF3E0),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = "$openDefects Bug${if (openDefects > 1) "s" else ""}" +
-                                    if (criticalDefects > 0) " ($criticalDefects Critical)" else "",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (criticalDefects > 0) StatusFailed else Color(0xFFE65100),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                } else {
+            // Stat Counter & Percentage
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "$count",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = category.color
+                )
+                Surface(
+                    color = category.color.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(4.dp)
+                ) {
                     Text(
-                        text = "Zero Bugs",
-                        fontSize = 10.sp,
-                        color = StatusPassed,
-                        fontWeight = FontWeight.SemiBold
+                        text = "$percentage% of Total",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = category.color,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
             }
         }
     }
 }
-
-@Composable
-fun DefectSummaryCard(summary: DashboardSummary, onViewBugs: () -> Unit) {
-    ElevatedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("defect_summary_card"),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.BugReport,
-                        contentDescription = null,
-                        tint = StatusFailed,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Defect Lifecycle & Triage",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                TextButton(onClick = onViewBugs) {
-                    Text("View Defect Hub", fontSize = 12.sp)
-                    Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                DefectTriagePill(title = "Total Open", count = summary.openDefectsCount, color = Color(0xFF1E293B))
-                DefectTriagePill(title = "P1 Critical", count = summary.criticalDefectsCount, color = StatusFailed)
-                DefectTriagePill(title = "Consumer Bugs", count = summary.consumerPlatform.openDefectsCount, color = ChannelConsumerApp)
-                DefectTriagePill(title = "Merchant Bugs", count = summary.merchantPlatform.openDefectsCount, color = ChannelMerchantApp)
-            }
-        }
-    }
-}
-
-@Composable
-fun DefectTriagePill(title: String, count: Int, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = "$count", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = color)
-        Text(text = title, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
