@@ -637,6 +637,19 @@ class TestTrackViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun updateTestCaseStatus(testCase: TestCaseEntity, newStatus: ExecutionStatus) {
+        viewModelScope.launch {
+            repository.updateTestCase(
+                testCase.copy(
+                    status = newStatus,
+                    appStatus = newStatus,
+                    ussdStatus = newStatus,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
     fun toggleTestCaseActiveStatus(testCase: TestCaseEntity) {
         val updated = testCase.copy(
             isActive = !testCase.isActive,

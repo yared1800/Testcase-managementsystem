@@ -144,10 +144,11 @@ fun TestCasesScreen(
     var selectedProject by remember { mutableStateOf<ProjectEntity?>(null) }
     var unauthorizedTargetProject by remember { mutableStateOf<ProjectEntity?>(null) }
 
-    // Table Filters
+    // Table Filters & View Mode
     var tableSearchQuery by remember { mutableStateOf("") }
-    var tablePurchaseTypeFilter by remember { mutableStateOf("ALL") }
-    var tableAccountTypeFilter by remember { mutableStateOf("ALL") }
+    var tableScenarioFilter by remember { mutableStateOf("ALL") }
+    var tableStatusFilter by remember { mutableStateOf("ALL") }
+    var isCardViewMode by remember { mutableStateOf(false) }
 
     // Edit, Remove & Detail Dialog States
     var editingTestCase by remember { mutableStateOf<TestCaseEntity?>(null) }
@@ -1159,18 +1160,26 @@ fun TestCasesScreen(
                         if (proj == null) emptyList() else testCases.filter { it.projectId == proj.id }
                     }
 
-                    val filteredCases = remember(allCasesForProj, tableSearchQuery, tableAccountTypeFilter, tablePurchaseTypeFilter) {
+                    val filteredCases = remember(allCasesForProj, tableSearchQuery, tableScenarioFilter, tableStatusFilter) {
                         allCasesForProj.filter { tc ->
-                            val accountMatch = tableAccountTypeFilter == "ALL" || tc.accountType.contains(tableAccountTypeFilter, ignoreCase = true)
-                            val purchaseMatch = tablePurchaseTypeFilter == "ALL" || tc.purchaseType.contains(tablePurchaseTypeFilter, ignoreCase = true)
+                            val scenarioMatch = tableScenarioFilter == "ALL" || tc.scenario.contains(tableScenarioFilter, ignoreCase = true)
+                            val statusMatch = when (tableStatusFilter) {
+                                "ALL" -> true
+                                "EMPTY" -> tc.status == ExecutionStatus.UNTESTED
+                                "PASSED" -> tc.status == ExecutionStatus.PASSED
+                                "FAILED" -> tc.status == ExecutionStatus.FAILED
+                                "BLOCKED" -> tc.status == ExecutionStatus.BLOCKED
+                                "NA" -> tc.status == ExecutionStatus.NA
+                                else -> true
+                            }
                             val queryMatch = tableSearchQuery.isBlank() ||
                                     tc.customId.contains(tableSearchQuery, ignoreCase = true) ||
-                                    tc.resource.contains(tableSearchQuery, ignoreCase = true) ||
                                     tc.title.contains(tableSearchQuery, ignoreCase = true) ||
-                                    tc.location.contains(tableSearchQuery, ignoreCase = true) ||
-                                    tc.accountType.contains(tableSearchQuery, ignoreCase = true) ||
-                                    tc.purchaseType.contains(tableSearchQuery, ignoreCase = true)
-                            accountMatch && purchaseMatch && queryMatch
+                                    tc.scenario.contains(tableSearchQuery, ignoreCase = true) ||
+                                    tc.description.contains(tableSearchQuery, ignoreCase = true) ||
+                                    tc.preconditions.contains(tableSearchQuery, ignoreCase = true) ||
+                                    tc.steps.any { it.description.contains(tableSearchQuery, ignoreCase = true) || it.expectedResult.contains(tableSearchQuery, ignoreCase = true) }
+                            scenarioMatch && statusMatch && queryMatch
                         }
                     }
 
@@ -1205,9 +1214,17 @@ fun TestCasesScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Row & Column Format • ${allCasesForProj.size} Test Cases",
+                                        text = "${allCasesForProj.size} Test Cases • Scenarios & Descriptions",
                                         fontSize = 11.sp,
                                         color = Color(0xFFD4F8DE)
+                                    )
+                                }
+                                TextButton(onClick = { isCardViewMode = !isCardViewMode }) {
+                                    Text(
+                                        text = if (isCardViewMode) "📊 Table View" else "📑 Card View",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                                 TextButton(onClick = { currentViewMode = TestCaseViewMode.HUB_MENU }) {
@@ -1232,7 +1249,7 @@ fun TestCasesScreen(
                                     OutlinedTextField(
                                         value = tableSearchQuery,
                                         onValueChange = { tableSearchQuery = it },
-                                        placeholder = { Text("Search by ID, Resource, Account, Location...") },
+                                        placeholder = { Text("Search by ID, Title, Scenario, Description, Steps...") },
                                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                                         trailingIcon = {
                                             if (tableSearchQuery.isNotEmpty()) {
@@ -1249,6 +1266,7 @@ fun TestCasesScreen(
 
                                     Spacer(modifier = Modifier.height(6.dp))
 
+                                    // Filter by Scenario
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1256,24 +1274,70 @@ fun TestCasesScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         FilterChip(
-                                            selected = tablePurchaseTypeFilter == "ALL",
-                                            onClick = { tablePurchaseTypeFilter = "ALL" },
-                                            label = { Text("All Purchases (${allCasesForProj.size})", fontSize = 11.sp) }
+                                            selected = tableScenarioFilter == "ALL",
+                                            onClick = { tableScenarioFilter = "ALL" },
+                                            label = { Text("All Scenarios (${allCasesForProj.size})", fontSize = 11.sp) }
                                         )
                                         FilterChip(
-                                            selected = tablePurchaseTypeFilter == "Self",
-                                            onClick = { tablePurchaseTypeFilter = if (tablePurchaseTypeFilter == "Self") "ALL" else "Self" },
-                                            label = { Text("Self", fontSize = 11.sp) }
+                                            selected = tableScenarioFilter == "Positive",
+                                            onClick = { tableScenarioFilter = if (tableScenarioFilter == "Positive") "ALL" else "Positive" },
+                                            label = { Text("🟢 Happy Path", fontSize = 11.sp) }
                                         )
                                         FilterChip(
-                                            selected = tablePurchaseTypeFilter == "Gift",
-                                            onClick = { tablePurchaseTypeFilter = if (tablePurchaseTypeFilter == "Gift") "ALL" else "Gift" },
-                                            label = { Text("Gift", fontSize = 11.sp) }
+                                            selected = tableScenarioFilter == "Negative",
+                                            onClick = { tableScenarioFilter = if (tableScenarioFilter == "Negative") "ALL" else "Negative" },
+                                            label = { Text("🔴 Negative Validation", fontSize = 11.sp) }
                                         )
                                         FilterChip(
-                                            selected = tableAccountTypeFilter == "main Account",
-                                            onClick = { tableAccountTypeFilter = if (tableAccountTypeFilter == "main Account") "ALL" else "main Account" },
-                                            label = { Text("main Account", fontSize = 11.sp) }
+                                            selected = tableScenarioFilter == "Boundary",
+                                            onClick = { tableScenarioFilter = if (tableScenarioFilter == "Boundary") "ALL" else "Boundary" },
+                                            label = { Text("🟡 Boundary & Limits", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tableScenarioFilter == "Security",
+                                            onClick = { tableScenarioFilter = if (tableScenarioFilter == "Security") "ALL" else "Security" },
+                                            label = { Text("🔒 Security & Auth", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tableScenarioFilter == "Exception",
+                                            onClick = { tableScenarioFilter = if (tableScenarioFilter == "Exception") "ALL" else "Exception" },
+                                            label = { Text("⚡ Timeout & Recovery", fontSize = 11.sp) }
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(4.dp))
+
+                                    // Filter by Status (Pass / Fail / Blocked / Empty)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = tableStatusFilter == "ALL",
+                                            onClick = { tableStatusFilter = "ALL" },
+                                            label = { Text("All Status", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tableStatusFilter == "EMPTY",
+                                            onClick = { tableStatusFilter = if (tableStatusFilter == "EMPTY") "ALL" else "EMPTY" },
+                                            label = { Text("⚪ Empty / Untested", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tableStatusFilter == "PASSED",
+                                            onClick = { tableStatusFilter = if (tableStatusFilter == "PASSED") "ALL" else "PASSED" },
+                                            label = { Text("✔ Pass", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tableStatusFilter == "FAILED",
+                                            onClick = { tableStatusFilter = if (tableStatusFilter == "FAILED") "ALL" else "FAILED" },
+                                            label = { Text("✖ Fail", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = tableStatusFilter == "BLOCKED",
+                                            onClick = { tableStatusFilter = if (tableStatusFilter == "BLOCKED") "ALL" else "BLOCKED" },
+                                            label = { Text("⊘ Blocked", fontSize = 11.sp) }
                                         )
                                     }
                                 }
@@ -1293,13 +1357,13 @@ fun TestCasesScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Actions beside each test case: ✏️ Edit  |  ⏻ Inactive  |  🗑️ Remove",
+                                            text = "Actions: ✏️ Edit  |  ⏻ Inactive  |  🗑️ Remove  •  Tap row for details",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "${filteredCases.size} Rows",
+                                            text = "${filteredCases.size} Test Cases",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MpesaGreen
@@ -1308,19 +1372,32 @@ fun TestCasesScreen(
                                 }
                             }
 
-                            // THE MATRIX TABLE WITH EDIT, REMOVE, INACTIVE ICONS BESIDE EVERY TEST CASE
+                            // THE APPROPRIATE QA TEST CASES DISPLAY (Table or Card View)
                             item {
                                 Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                                    QAMatrixTableViewWithActions(
-                                        testCases = filteredCases,
-                                        onUpdateStatus = { tc, column, newStatus ->
-                                            viewModel.updateTestCaseChannelStatus(tc, column, newStatus)
-                                        },
-                                        onEdit = { tc -> editingTestCase = tc },
-                                        onToggleInactive = { tc -> viewModel.toggleTestCaseActiveStatus(tc) },
-                                        onRemove = { tc -> deletingTestCase = tc },
-                                        onRowClick = { tc -> viewingTestCaseDetail = tc }
-                                    )
+                                    if (isCardViewMode) {
+                                        QACardListViewWithActions(
+                                            testCases = filteredCases,
+                                            onUpdateStatus = { tc, newStatus ->
+                                                viewModel.updateTestCaseStatus(tc, newStatus)
+                                            },
+                                            onEdit = { tc -> editingTestCase = tc },
+                                            onToggleInactive = { tc -> viewModel.toggleTestCaseActiveStatus(tc) },
+                                            onRemove = { tc -> deletingTestCase = tc },
+                                            onRowClick = { tc -> viewingTestCaseDetail = tc }
+                                        )
+                                    } else {
+                                        QAMatrixTableViewWithActions(
+                                            testCases = filteredCases,
+                                            onUpdateStatus = { tc, newStatus ->
+                                                viewModel.updateTestCaseStatus(tc, newStatus)
+                                            },
+                                            onEdit = { tc -> editingTestCase = tc },
+                                            onToggleInactive = { tc -> viewModel.toggleTestCaseActiveStatus(tc) },
+                                            onRemove = { tc -> deletingTestCase = tc },
+                                            onRowClick = { tc -> viewingTestCaseDetail = tc }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1332,22 +1409,22 @@ fun TestCasesScreen(
 
     // 1. EDIT TEST CASE DIALOG
     editingTestCase?.let { tc ->
-        var editResource by remember { mutableStateOf(tc.resource) }
-        var editLocation by remember { mutableStateOf(tc.location) }
-        var editAccountType by remember { mutableStateOf(tc.accountType) }
-        var editPurchaseType by remember { mutableStateOf(tc.purchaseType) }
+        var editScenario by remember { mutableStateOf(tc.scenario) }
         var editTitle by remember { mutableStateOf(tc.title) }
+        var editDescription by remember { mutableStateOf(tc.description) }
         var editPreconditions by remember { mutableStateOf(tc.preconditions) }
         var editRemark by remember { mutableStateOf(tc.remark) }
 
         AlertDialog(
             onDismissRequest = { editingTestCase = null },
             title = {
-                Text(
-                    text = "Edit Test Case #${tc.customId}",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Edit Test Case #${tc.customId}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                }
             },
             text = {
                 Column(
@@ -1357,43 +1434,24 @@ fun TestCasesScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
-                        value = editResource,
-                        onValueChange = { editResource = it },
-                        label = { Text("Resource (e.g. Daily 1.2GB + 1.2GB)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
                         value = editTitle,
                         onValueChange = { editTitle = it },
-                        label = { Text("Title / Summary") },
+                        label = { Text("Test Case Name / Title") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = editAccountType,
-                            onValueChange = { editAccountType = it },
-                            label = { Text("Account Type") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = editPurchaseType,
-                            onValueChange = { editPurchaseType = it },
-                            label = { Text("Purchase Type") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                     OutlinedTextField(
-                        value = editLocation,
-                        onValueChange = { editLocation = it },
-                        label = { Text("Location") },
+                        value = editScenario,
+                        onValueChange = { editScenario = it },
+                        label = { Text("Scenario (e.g. Happy Path, Negative, Boundary, Security)") },
                         singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editDescription,
+                        onValueChange = { editDescription = it },
+                        label = { Text("Description & Objective") },
+                        minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -1416,11 +1474,9 @@ fun TestCasesScreen(
                 Button(
                     onClick = {
                         val updated = tc.copy(
-                            resource = editResource,
                             title = editTitle,
-                            accountType = editAccountType,
-                            purchaseType = editPurchaseType,
-                            location = editLocation,
+                            scenario = editScenario,
+                            description = editDescription,
                             preconditions = editPreconditions,
                             remark = editRemark,
                             updatedAt = System.currentTimeMillis()
@@ -1452,7 +1508,7 @@ fun TestCasesScreen(
                 Text("Remove Test Case #${tc.customId}?", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             },
             text = {
-                Text("Are you sure you want to remove '${tc.resource.ifBlank { tc.title }}' from this project? This action cannot be undone.")
+                Text("Are you sure you want to remove '${tc.title.ifBlank { tc.resource }}' from this project? This action cannot be undone.")
             },
             confirmButton = {
                 Button(
@@ -1478,38 +1534,124 @@ fun TestCasesScreen(
         AlertDialog(
             onDismissRequest = { viewingTestCaseDetail = null },
             title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = "Test Case #${tc.customId}",
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    ScenarioBadge(scenario = tc.scenario)
                     if (!tc.isActive) {
                         Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(4.dp)) {
-                            Text(text = "INACTIVE", color = StatusFailed, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            Text(
+                                text = "INACTIVE",
+                                color = StatusFailed,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
                 }
             },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(text = "Resource: ${tc.resource.ifBlank { tc.title }}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MpesaGreen)
-                    Text(text = "Account: ${tc.accountType} • Purchase: ${tc.purchaseType} • Location: ${tc.location}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(text = "Preconditions:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Text(text = tc.preconditions.ifBlank { "Active Safaricom SIM 1" }, fontSize = 11.sp)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(text = "Execution Steps:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    tc.steps.forEach { step ->
-                        Text(text = "${step.stepNumber}. ${step.description}", fontSize = 11.sp, modifier = Modifier.padding(vertical = 1.dp))
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = tc.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0F172A)
+                    )
+
+                    Surface(
+                        color = Color(0xFFF8FAFC),
+                        shape = RoundedCornerShape(6.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(text = "Description & Objective:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MpesaGreen)
+                            Text(text = tc.description.ifBlank { "No detailed description provided." }, fontSize = 11.sp)
+                        }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(text = "Expected Result:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Text(text = tc.steps.lastOrNull()?.expectedResult ?: "Transaction authorized, balance updated", fontSize = 11.sp, color = Color(0xFF0F766E))
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(text = "Remark:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Text(text = tc.remark.ifBlank { "None" }, fontSize = 11.sp)
+
+                    Surface(
+                        color = Color(0xFFF8FAFC),
+                        shape = RoundedCornerShape(6.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(text = "Preconditions:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF475569))
+                            Text(text = tc.preconditions.ifBlank { "Standard environment preconditions apply." }, fontSize = 11.sp)
+                        }
+                    }
+
+                    Text(text = "Execution Steps (${tc.steps.size} Steps):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    tc.steps.forEach { step ->
+                        Row(modifier = Modifier.padding(vertical = 2.dp)) {
+                            Text(
+                                text = "${step.stepNumber}.",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = MpesaGreen,
+                                modifier = Modifier.width(22.dp)
+                            )
+                            Column {
+                                Text(text = step.description, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                if (step.expectedResult.isNotBlank()) {
+                                    Text(
+                                        text = "↳ Expected: ${step.expectedResult}",
+                                        fontSize = 10.sp,
+                                        color = Color(0xFF0F766E),
+                                        modifier = Modifier.padding(top = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = Color(0xFFECFDF5),
+                        shape = RoundedCornerShape(6.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA7F3D0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(text = "Final Expected Result:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF065F46))
+                            Text(
+                                text = tc.steps.lastOrNull()?.expectedResult ?: "Requirement successfully satisfied without defect.",
+                                fontSize = 11.sp,
+                                color = Color(0xFF047857)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "Current Status: ${tc.status.label}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        StatusDropdownCell(
+                            status = tc.status,
+                            onSelectStatus = { newSt ->
+                                viewModel.updateTestCaseStatus(tc, newSt)
+                            }
+                        )
+                    }
+
+                    if (tc.remark.isNotBlank()) {
+                        Text(text = "Remark: ${tc.remark}", fontSize = 11.sp, color = Color.Gray)
+                    }
                 }
             },
             confirmButton = {
@@ -1525,13 +1667,65 @@ fun TestCasesScreen(
 }
 
 /**
- * Matrix Table View in Row and Column Format with:
- * Columns: ID | Location | Channel | account Type | purchase type | Resource | USSD | APP | Actions (Edit, Inactive, Remove)
+ * Scenario Badge with distinct colors:
+ * Positive (Happy Path) -> Green
+ * Negative (Validation) -> Red
+ * Boundary & Limits -> Amber/Yellow
+ * Security & Auth -> Purple
+ * Exception & Recovery -> Orange
+ */
+@Composable
+fun ScenarioBadge(scenario: String, modifier: Modifier = Modifier) {
+    val (bgColor, textColor, borderColor) = when {
+        scenario.contains("Positive", ignoreCase = true) || scenario.contains("Happy", ignoreCase = true) ->
+            Triple(Color(0xFFDCFCE7), Color(0xFF15803D), Color(0xFF86EFAC))
+        scenario.contains("Negative", ignoreCase = true) || scenario.contains("Validation", ignoreCase = true) ->
+            Triple(Color(0xFFFEE2E2), Color(0xFFB91C1C), Color(0xFFFCA5A5))
+        scenario.contains("Boundary", ignoreCase = true) || scenario.contains("Limit", ignoreCase = true) ->
+            Triple(Color(0xFFFEF9C3), Color(0xFF854D0E), Color(0xFFFDE047))
+        scenario.contains("Security", ignoreCase = true) || scenario.contains("Auth", ignoreCase = true) ->
+            Triple(Color(0xFFEDE9FE), Color(0xFF6B21A8), Color(0xFFD8B4FE))
+        scenario.contains("Exception", ignoreCase = true) || scenario.contains("Timeout", ignoreCase = true) || scenario.contains("Recovery", ignoreCase = true) ->
+            Triple(Color(0xFFFFEDD5), Color(0xFFC2410C), Color(0xFFFDBA74))
+        else ->
+            Triple(Color(0xFFF1F5F9), Color(0xFF334155), Color(0xFFCBD5E1))
+    }
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+        modifier = modifier
+    ) {
+        Text(
+            text = scenario,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/**
+ * Professional QA Matrix Table View in Row and Column Format with:
+ * Columns:
+ * - ID
+ * - Scenario (Badge)
+ * - Test Case Name
+ * - Description & Objective
+ * - Preconditions
+ * - Execution Steps
+ * - Expected Result
+ * - Status (Empty by default with interactive dropdown: Pass, Fail, Blocked, N/A, Clear)
+ * - Remark
+ * - Actions (Edit ✏️, Inactive ⏻, Remove 🗑️)
  */
 @Composable
 fun QAMatrixTableViewWithActions(
     testCases: List<TestCaseEntity>,
-    onUpdateStatus: (TestCaseEntity, String, ExecutionStatus) -> Unit,
+    onUpdateStatus: (TestCaseEntity, ExecutionStatus) -> Unit,
     onEdit: (TestCaseEntity) -> Unit,
     onToggleInactive: (TestCaseEntity) -> Unit,
     onRemove: (TestCaseEntity) -> Unit,
@@ -1548,58 +1742,41 @@ fun QAMatrixTableViewWithActions(
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
         ) {
-            // HEADER ROW (ID, Location, Channel, account Type, purchase type, Resource, USSD, APP, Actions)
+            // HEADER ROW (Width ~1635.dp total)
             Row(
                 modifier = Modifier
                     .background(Color(0xFFF1F5F9))
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TableCell(text = "ID", width = 50.dp, isHeader = true, align = TextAlign.Center)
-                TableCell(text = "Location", width = 110.dp, isHeader = true)
-                TableCell(text = "Channel", width = 120.dp, isHeader = true)
-                TableCell(text = "account Type", width = 115.dp, isHeader = true)
-                TableCell(text = "purchase type", width = 110.dp, isHeader = true)
-                TableCell(text = "Resource", width = 175.dp, isHeader = true)
-                TableCell(text = "USSD", width = 85.dp, isHeader = true, align = TextAlign.Center)
-                TableCell(text = "APP", width = 85.dp, isHeader = true, align = TextAlign.Center)
-                TableCell(text = "Actions (Edit | Inactive | Remove)", width = 135.dp, isHeader = true, align = TextAlign.Center)
+                TableCell(text = "ID", width = 55.dp, isHeader = true, align = TextAlign.Center)
+                TableCell(text = "Scenario", width = 150.dp, isHeader = true)
+                TableCell(text = "Test Case Name", width = 190.dp, isHeader = true)
+                TableCell(text = "Description & Objective", width = 260.dp, isHeader = true)
+                TableCell(text = "Preconditions", width = 160.dp, isHeader = true)
+                TableCell(text = "Execution Steps", width = 260.dp, isHeader = true)
+                TableCell(text = "Expected Result", width = 220.dp, isHeader = true)
+                TableCell(text = "Status", width = 95.dp, isHeader = true, align = TextAlign.Center)
+                TableCell(text = "Remark", width = 120.dp, isHeader = true)
+                TableCell(text = "Actions", width = 125.dp, isHeader = true, align = TextAlign.Center)
             }
             Divider(color = Color(0xFFCBD5E1), thickness = 1.5.dp)
 
             if (testCases.isEmpty()) {
                 Box(
                     modifier = Modifier
-                        .width(985.dp)
-                        .padding(24.dp),
+                        .width(1635.dp)
+                        .padding(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No test cases registered for this project.", color = Color.Gray, fontSize = 12.sp)
+                    Text(
+                        text = "No test cases match your filter criteria.",
+                        color = Color.Gray,
+                        fontSize = 13.sp
+                    )
                 }
             } else {
-                var lastPurchaseType: String? = null
-
                 testCases.forEachIndexed { index, tc ->
-                    // Yellow Highlight Section Divider when purchase type changes (Image 1 Row 10)
-                    if (lastPurchaseType != null && lastPurchaseType != tc.purchaseType) {
-                        Row(
-                            modifier = Modifier
-                                .width(985.dp)
-                                .background(Color(0xFFFEF08A))
-                                .border(1.dp, Color(0xFFFACC15))
-                                .padding(vertical = 6.dp, horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "► ${tc.accountType.uppercase()} — ${tc.purchaseType.uppercase()} PURCHASES (Section Divider)",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 11.sp,
-                                color = Color(0xFF713F12)
-                            )
-                        }
-                    }
-                    lastPurchaseType = tc.purchaseType
-
                     val isEven = index % 2 == 0
                     val baseBg = if (isEven) Color.White else Color(0xFFF8FAFC)
                     val rowBg = if (!tc.isActive) Color(0xFFF1F5F9).copy(alpha = 0.8f) else baseBg
@@ -1608,13 +1785,14 @@ fun QAMatrixTableViewWithActions(
                     Row(
                         modifier = Modifier
                             .background(rowBg)
-                            .padding(vertical = 4.dp),
+                            .clickable { onRowClick(tc) }
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // ID Column
+                        // 1. ID Column
                         Row(
                             modifier = Modifier
-                                .width(50.dp)
+                                .width(55.dp)
                                 .padding(horizontal = 4.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
@@ -1627,70 +1805,80 @@ fun QAMatrixTableViewWithActions(
                             )
                         }
 
-                        // Location Column
+                        // 2. Scenario Column (Badge)
+                        Box(
+                            modifier = Modifier
+                                .width(150.dp)
+                                .padding(horizontal = 6.dp)
+                        ) {
+                            ScenarioBadge(scenario = tc.scenario)
+                        }
+
+                        // 3. Test Case Name Column
                         TableCell(
-                            text = tc.location.ifBlank { "Safaricom SIM 1" },
-                            width = 110.dp,
+                            text = tc.title,
+                            width = 190.dp,
+                            isBold = true,
                             isDimmed = !tc.isActive
                         )
 
-                        // Channel Column
+                        // 4. Description & Objective Column
                         TableCell(
-                            text = tc.channel.displayName,
+                            text = tc.description.ifBlank { "Standard requirement verification" },
+                            width = 260.dp,
+                            isDimmed = !tc.isActive
+                        )
+
+                        // 5. Preconditions Column
+                        TableCell(
+                            text = tc.preconditions.ifBlank { "None" },
+                            width = 160.dp,
+                            isDimmed = !tc.isActive
+                        )
+
+                        // 6. Execution Steps Column
+                        val stepsText = if (tc.steps.isNotEmpty()) {
+                            tc.steps.joinToString(" • ") { "${it.stepNumber}. ${it.description}" }
+                        } else {
+                            "Follow standard test procedure"
+                        }
+                        TableCell(
+                            text = stepsText,
+                            width = 260.dp,
+                            isDimmed = !tc.isActive
+                        )
+
+                        // 7. Expected Result Column
+                        val expectedText = tc.steps.lastOrNull()?.expectedResult
+                            ?: tc.resource.ifBlank { "Expected outcome satisfied" }
+                        TableCell(
+                            text = expectedText,
+                            width = 220.dp,
+                            isDimmed = !tc.isActive
+                        )
+
+                        // 8. Status Cell with Dropdown (Pass, Fail, Blocked, N/A, -)
+                        Box(
+                            modifier = Modifier.width(95.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            StatusDropdownCell(
+                                status = tc.status,
+                                onSelectStatus = { newSt -> onUpdateStatus(tc, newSt) }
+                            )
+                        }
+
+                        // 9. Remark Column
+                        TableCell(
+                            text = tc.remark.ifBlank { "—" },
                             width = 120.dp,
                             isDimmed = !tc.isActive
                         )
 
-                        // Account Type Column
-                        TableCell(
-                            text = tc.accountType,
-                            width = 115.dp,
-                            isBold = tc.accountType.contains("main", ignoreCase = true),
-                            isDimmed = !tc.isActive
-                        )
-
-                        // Purchase Type Column
-                        TableCell(
-                            text = tc.purchaseType,
-                            width = 110.dp,
-                            isBold = true,
-                            isDimmed = !tc.isActive
-                        )
-
-                        // Resource Column (e.g. Daily 120MB + 120MB, Daily 3.6GB, Purchase SMS)
-                        TableCell(
-                            text = tc.resource.ifBlank { tc.title },
-                            width = 175.dp,
-                            isBold = true,
-                            isDimmed = !tc.isActive
-                        )
-
-                        // USSD Status Cell with Dropdown
-                        Box(
-                            modifier = Modifier.width(85.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            StatusDropdownCell(
-                                status = tc.ussdStatus,
-                                onSelectStatus = { newSt -> onUpdateStatus(tc, "USSD", newSt) }
-                            )
-                        }
-
-                        // APP Status Cell with Dropdown (Pass: Green, Fail: Orange/Red from Image 1)
-                        Box(
-                            modifier = Modifier.width(85.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            StatusDropdownCell(
-                                status = tc.appStatus,
-                                onSelectStatus = { newSt -> onUpdateStatus(tc, "APP", newSt) }
-                            )
-                        }
-
-                        // ACTIONS COLUMN: EDIT, INACTIVE, REMOVE FUNCTIONALITIES REPRESENTED BY THEIR ICON!
+                        // 10. ACTIONS COLUMN: EDIT, INACTIVE, REMOVE FUNCTIONALITIES
                         Row(
                             modifier = Modifier
-                                .width(135.dp)
+                                .width(125.dp)
                                 .padding(horizontal = 4.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
@@ -1749,6 +1937,236 @@ fun QAMatrixTableViewWithActions(
     }
 }
 
+/**
+ * Card View for Test Cases with Scenarios, Descriptions, Steps, and Actions
+ */
+@Composable
+fun QACardListViewWithActions(
+    testCases: List<TestCaseEntity>,
+    onUpdateStatus: (TestCaseEntity, ExecutionStatus) -> Unit,
+    onEdit: (TestCaseEntity) -> Unit,
+    onToggleInactive: (TestCaseEntity) -> Unit,
+    onRemove: (TestCaseEntity) -> Unit,
+    onRowClick: (TestCaseEntity) -> Unit
+) {
+    if (testCases.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("No test cases found.", color = Color.Gray, fontSize = 13.sp)
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            testCases.forEach { tc ->
+                ElevatedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onRowClick(tc) }
+                        .testTag("test_case_card_${tc.customId}"),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = if (tc.isActive) Color.White else Color(0xFFF8FAFC)
+                    ),
+                    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        // Top Header: ID + Scenario Badge + Inactive label + Status dropdown
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = tc.customId,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    color = MpesaGreen
+                                )
+                                ScenarioBadge(scenario = tc.scenario)
+                                if (!tc.isActive) {
+                                    Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(4.dp)) {
+                                        Text(
+                                            text = "INACTIVE",
+                                            color = StatusFailed,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Interactive Status Dropdown
+                            StatusDropdownCell(
+                                status = tc.status,
+                                onSelectStatus = { newSt -> onUpdateStatus(tc, newSt) }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Test Case Title
+                        Text(
+                            text = tc.title,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = if (tc.isActive) Color(0xFF0F172A) else Color.Gray
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        // Description
+                        Text(
+                            text = tc.description.ifBlank { "Standard requirement verification" },
+                            fontSize = 12.sp,
+                            color = Color(0xFF475569)
+                        )
+
+                        // Preconditions
+                        if (tc.preconditions.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Preconditions: ${tc.preconditions}",
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B)
+                            )
+                        }
+
+                        // Steps Preview
+                        if (tc.steps.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                color = Color(0xFFF8FAFC),
+                                shape = RoundedCornerShape(6.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = "Steps (${tc.steps.size}):",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFF475569)
+                                    )
+                                    tc.steps.take(3).forEach { step ->
+                                        Text(
+                                            text = "${step.stepNumber}. ${step.description}",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF1E293B),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (tc.steps.size > 3) {
+                                        Text(
+                                            text = "+ ${tc.steps.size - 3} more steps (tap to view)",
+                                            fontSize = 10.sp,
+                                            color = MpesaGreen,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Expected Result box
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            color = Color(0xFFECFDF5),
+                            shape = RoundedCornerShape(6.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA7F3D0)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Expected: ",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF065F46)
+                                )
+                                Text(
+                                    text = tc.steps.lastOrNull()?.expectedResult ?: tc.resource.ifBlank { "Pass without defect" },
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF047857),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Divider(color = Color(0xFFE2E8F0))
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Bottom Action Bar: Edit, Inactive, Remove + Details
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { onRowClick(tc) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Text("View Full Details", fontSize = 11.sp, color = MpesaGreen, fontWeight = FontWeight.Bold)
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(
+                                    onClick = { onEdit(tc) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit",
+                                        tint = Color(0xFF0284C7),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onToggleInactive(tc) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (tc.isActive) Icons.Default.Clear else Icons.Default.Check,
+                                        contentDescription = if (tc.isActive) "Make Inactive" else "Make Active",
+                                        tint = if (tc.isActive) Color(0xFFB45309) else Color(0xFF15803D),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemove(tc) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Remove",
+                                        tint = StatusFailed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun TableCell(
     text: String,
@@ -1771,14 +2189,14 @@ fun TableCell(
             else -> Color(0xFF1E293B)
         },
         textAlign = align,
-        maxLines = 1,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis
     )
 }
 
 /**
  * Interactive Status Pill with Dropdown (Pass, Fail, Blocked, N/A, -)
- * Matching the exact visual style in Image 1 (Pass = Green, Fail = Orange/Red)
+ * Pass: Green, Fail: Orange/Red, Blocked: Yellow, Untested: Empty (-)
  */
 data class StatusStyle(
     val bg: Color,
@@ -1795,8 +2213,8 @@ fun StatusDropdownCell(
     var expanded by remember { mutableStateOf(false) }
 
     val style = when (status) {
-        ExecutionStatus.PASSED -> StatusStyle(Color(0xFF86EFAC), Color(0xFF14532D), "Pass", Color(0xFF14532D).copy(alpha = 0.4f)) // Green from Image 1
-        ExecutionStatus.FAILED -> StatusStyle(Color(0xFFFDBA74), Color(0xFF7C2D12), "Fail", Color(0xFF7C2D12).copy(alpha = 0.4f)) // Orange from Image 1
+        ExecutionStatus.PASSED -> StatusStyle(Color(0xFF86EFAC), Color(0xFF14532D), "Pass", Color(0xFF14532D).copy(alpha = 0.4f))
+        ExecutionStatus.FAILED -> StatusStyle(Color(0xFFFDBA74), Color(0xFF7C2D12), "Fail", Color(0xFF7C2D12).copy(alpha = 0.4f))
         ExecutionStatus.BLOCKED -> StatusStyle(Color(0xFFFEF08A), Color(0xFF713F12), "Blocked", Color(0xFF713F12).copy(alpha = 0.4f))
         ExecutionStatus.NA -> StatusStyle(Color(0xFFE2E8F0), Color(0xFF334155), "N/A", Color(0xFF334155).copy(alpha = 0.3f))
         ExecutionStatus.UNTESTED, ExecutionStatus.RETEST -> StatusStyle(Color.White, Color(0xFF94A3B8), "—", Color(0xFFCBD5E1))
@@ -1864,7 +2282,7 @@ fun StatusDropdownCell(
                 }
             )
             DropdownMenuItem(
-                text = { Text("○ Clear (Empty)", color = Color(0xFF64748B), fontWeight = FontWeight.Normal) },
+                text = { Text("○ Clear (Untested)", color = Color(0xFF64748B), fontWeight = FontWeight.Normal) },
                 onClick = {
                     onSelectStatus(ExecutionStatus.UNTESTED)
                     expanded = false

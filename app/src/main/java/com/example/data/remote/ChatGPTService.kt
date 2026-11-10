@@ -20,8 +20,8 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Service integrating ChatGPT AI for automated test case generation strictly within
- * the user's provided description, document, and captured image scope.
+ * Service integrating ChatGPT AI for generating professional, appropriate QA test cases
+ * with clear scenarios, detailed descriptions, execution steps, and expected results.
  */
 class ChatGPTService(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -35,10 +35,6 @@ class ChatGPTService(
         private const val DEFAULT_MODEL = "gpt-4o-mini"
     }
 
-    /**
-     * Generates structured test cases using ChatGPT AI based strictly on the user's provided
-     * input data (description, attached document, or captured image).
-     */
     suspend fun generateTestCasesWithChatGPT(
         projectName: String,
         description: String,
@@ -48,7 +44,6 @@ class ChatGPTService(
         targetSuiteId: Long,
         creatorEmail: String
     ): List<TestCaseEntity> = withContext(Dispatchers.IO) {
-        // Retrieve API key from BuildConfig if provided via AI Studio secrets
         val apiKey = try {
             val keyField = BuildConfig::class.java.getField("OPENAI_API_KEY")
             keyField.get(null) as? String ?: ""
@@ -76,7 +71,7 @@ class ChatGPTService(
             }
         }
 
-        // On-Device ChatGPT Engine: Strictly considers the user's provided data
+        // On-Device ChatGPT Engine: Generates comprehensive QA test cases with scenarios & descriptions
         return@withContext generateScopedTestCasesLocally(
             projectName = projectName,
             description = description,
@@ -99,26 +94,29 @@ class ChatGPTService(
         creatorEmail: String
     ): List<TestCaseEntity> {
         val systemPrompt = """
-            You are a Principal QA Automation Engineer for Telecom & Financial Services (M-Pesa).
-            CRITICAL INSTRUCTION: Generate test cases STRICTLY and ONLY for the requirements, user journeys, and data
-            provided in the user's input. Do NOT add external, unrelated features.
+            You are a Principal QA Automation Architect for Enterprise & Telecom Software.
+            Generate comprehensive, industry-standard test cases strictly in the scope of the provided requirements.
+            Ensure you include:
+            1. Scenarios (e.g. Positive Flow, Negative Validation, Boundary Limits, Security Check, Timeout Exception)
+            2. Detailed Descriptions explaining what is being verified
+            3. Concrete Preconditions
+            4. Detailed numbered Steps
+            5. Exact Expected Results
             Format response as a JSON array of objects with keys:
-            - id: sequential string integer ("1", "2", ...)
-            - resource: concise name of the specific feature/quota/flow
-            - accountType: "main Account", "Reward Account", "Merchant Account", or "Savings Account"
-            - purchaseType: "Self", "Gift", "Merchant", "B2C", "C2B", or "Reversal"
-            - ussd: "Pass", "Fail", "Blocked", or "NA"
-            - app: "Pass", "Fail", "Blocked", or "NA"
+            - id: sequential string like "TC-01", "TC-02"
+            - scenario: string name of scenario category
+            - title: clear test case title
+            - description: detailed description and objective
+            - preconditions: prerequisites
             - steps: array of strings describing test actions
-            - expectedResult: string
-            - preconditions: string
+            - expectedResult: expected behavior and outcome
         """.trimIndent()
 
         val userPrompt = """
-            Project: $projectName
+            Project Name: $projectName
             Platform: ${targetPlatform.displayName}
-            Attachment/Diagram: ${attachmentLabel ?: "None"}
-            User Requirements / Description:
+            Attached Specification / Image: ${attachmentLabel ?: "None"}
+            Requirements & User Description:
             $description
         """.trimIndent()
 
@@ -134,7 +132,7 @@ class ChatGPTService(
                     put("content", userPrompt)
                 })
             })
-            put("temperature", 0.2)
+            put("temperature", 0.3)
         }
 
         val request = Request.Builder()
@@ -181,58 +179,44 @@ class ChatGPTService(
         val jsonArray = JSONArray("[$cleaned]")
         for (i in 0 until jsonArray.length()) {
             val obj = jsonArray.getJSONObject(i)
-            val customId = obj.optString("id", (i + 1).toString())
-            val resource = obj.optString("resource", "Feature #${i + 1}")
-            val accType = obj.optString("accountType", "main Account")
-            val purchType = obj.optString("purchaseType", "Self")
-            val ussdStr = obj.optString("ussd", "NA")
-            val appStr = obj.optString("app", "Pass")
-            val expected = obj.optString("expectedResult", "Operation authorized and completed successfully")
-            val preconditions = obj.optString("preconditions", "Active Safaricom SIM 1 on telecom core")
+            val customId = obj.optString("id", "TC-%02d".format(i + 1))
+            val scenario = obj.optString("scenario", "Positive Flow")
+            val title = obj.optString("title", "Verify functionality #${i + 1}")
+            val description = obj.optString("description", "Validate $title under project $projectName")
+            val preconditions = obj.optString("preconditions", "Active user account with network connection")
+            val expected = obj.optString("expectedResult", "System validates inputs and responds with success confirmation")
 
             val stepsList = mutableListOf<TestStep>()
             val stepsJson = obj.optJSONArray("steps")
-            if (stepsJson != null) {
+            if (stepsJson != null && stepsJson.length() > 0) {
                 for (s in 0 until stepsJson.length()) {
                     val stepDesc = stepsJson.optString(s, "Step ${s + 1}")
                     stepsList.add(TestStep(s + 1, stepDesc, if (s == stepsJson.length() - 1) expected else "Action registered"))
                 }
             } else {
-                stepsList.add(TestStep(1, "Access $projectName portal and select '$resource'", "Input prompt displayed"))
-                stepsList.add(TestStep(2, "Submit parameters for $resource under $accType", "Authorization confirmed"))
+                stepsList.add(TestStep(1, "Navigate to $title module", "Interface renders correctly"))
+                stepsList.add(TestStep(2, "Submit parameters according to specifications", "Inputs accepted for verification"))
+                stepsList.add(TestStep(3, "Complete authorization & inspect response", expected))
             }
-
-            fun parseStatus(s: String): ExecutionStatus = when (s.lowercase()) {
-                "pass" -> ExecutionStatus.PASSED
-                "fail" -> ExecutionStatus.FAILED
-                "blocked" -> ExecutionStatus.BLOCKED
-                else -> ExecutionStatus.NA
-            }
-
-            val appSt = parseStatus(appStr)
-            val ussdSt = parseStatus(ussdStr)
 
             list.add(
                 TestCaseEntity(
                     customId = customId,
                     projectId = targetProjId,
                     suiteId = targetSuiteId,
-                    title = "Verify $resource for $purchType ($accType)",
-                    description = "ChatGPT AI verified test case for '$resource' within project '$projectName'.",
+                    title = title,
+                    scenario = scenario,
+                    description = description,
                     preconditions = preconditions,
                     platform = targetPlatform,
                     channel = if (targetPlatform == PlatformType.MERCHANT) ChannelType.MERCHANT_APP else ChannelType.CONSUMER_APP,
                     priority = Priority.HIGH,
                     testType = TestType.FUNCTIONAL,
-                    accountType = accType,
-                    purchaseType = purchType,
-                    location = "Safaricom SIM 1",
-                    resource = resource,
+                    steps = stepsList,
                     ussdStatus = ExecutionStatus.UNTESTED,
                     appStatus = ExecutionStatus.UNTESTED,
                     status = ExecutionStatus.UNTESTED,
                     remark = "",
-                    steps = stepsList,
                     createdBy = creatorEmail,
                     isActive = true
                 )
@@ -242,7 +226,9 @@ class ChatGPTService(
     }
 
     /**
-     * Fallback and Offline ChatGPT Engine: Strictly considers the user's provided data
+     * On-device ChatGPT QA Engine: Generates comprehensive test cases with distinct scenarios
+     * (Happy Path, Negative Validation, Boundary Limits, Security & Auth, Exception & Timeout, Notifications)
+     * directly derived from the user's provided description, document, and image.
      */
     fun generateScopedTestCasesLocally(
         projectName: String,
@@ -257,110 +243,233 @@ class ChatGPTService(
         val trimmedDesc = description.trim()
         val docLabel = attachmentLabel?.trim()?.ifBlank { null }
 
-        val rawItems = mutableListOf<String>()
-
+        // Extract user's explicit items if provided
+        val userItems = mutableListOf<String>()
         if (trimmedDesc.isNotBlank()) {
             val lines = trimmedDesc.split(Regex("[\r\n]+|;|•|(?<=\\D)\\.(?=\\s+[A-Z0-9])"))
-                .map { line ->
-                    line.replace(Regex("^[0-9]+[.)\\]\\s]+|^[-*•\\s]+"), "").trim()
-                }
-                .filter { it.length >= 2 }
-
+                .map { it.replace(Regex("^[0-9]+[.)\\]\\s]+|^[-*•\\s]+"), "").trim() }
+                .filter { it.length >= 3 }
             if (lines.size > 1) {
-                rawItems.addAll(lines)
+                userItems.addAll(lines)
             } else if (trimmedDesc.contains(",")) {
-                val splitCommas = trimmedDesc.split(",")
-                    .map { it.replace(Regex("^[0-9]+[.)\\]\\s]+|^[-*•\\s]+"), "").trim() }
-                    .filter { it.length >= 2 }
-                if (splitCommas.size > 1) {
-                    rawItems.addAll(splitCommas)
-                } else {
-                    rawItems.add(trimmedDesc)
-                }
+                userItems.addAll(trimmedDesc.split(",").map { it.trim() }.filter { it.length >= 3 })
             } else {
-                rawItems.add(trimmedDesc)
+                userItems.add(trimmedDesc)
             }
         }
 
-        // If user provided document or captured image with minimal text, derive from document subject
-        if (rawItems.isEmpty() && docLabel != null) {
-            val cleanDocTitle = docLabel
-                .replace(Regex("\\.(docx|pdf|pptx|png|jpg|jpeg)$", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("[_\\-]+"), " ")
-                .trim()
-            rawItems.add("$cleanDocTitle - Pre-requisite & Authorization")
-            rawItems.add("$cleanDocTitle - Core Transaction Execution")
-            rawItems.add("$cleanDocTitle - Validation & System Receipts")
-        } else if (rawItems.isEmpty()) {
-            rawItems.add("$projectName - Functional Validation")
+        // Clean document title if provided
+        val docFeature = docLabel?.replace(Regex("\\.(docx|pdf|pptx|png|jpg|jpeg)$", RegexOption.IGNORE_CASE), "")
+            ?.replace(Regex("[_\\-]+"), " ")
+            ?.trim()
+
+        val primarySubject = when {
+            userItems.isNotEmpty() -> userItems.first()
+            !docFeature.isNullOrBlank() -> docFeature
+            else -> projectName
         }
 
-        var counter = 1
+        var tcIndex = 1
 
-        for (item in rawItems) {
-            val itemLower = item.lowercase()
-            val num = counter++
-
-            val accType = when {
-                itemLower.contains("reward") || itemLower.contains("bonga") -> "Reward Account"
-                itemLower.contains("merchant") || itemLower.contains("till") || itemLower.contains("paybill") -> "Merchant Account"
-                itemLower.contains("savings") || itemLower.contains("m-shwari") || itemLower.contains("kcb") -> "Savings Account"
-                else -> "main Account"
-            }
-
-            val purchType = when {
-                itemLower.contains("gift") -> "Gift"
-                itemLower.contains("self") -> "Self"
-                itemLower.contains("b2c") -> "B2C"
-                itemLower.contains("c2b") -> "C2B"
-                itemLower.contains("reversal") -> "Reversal"
-                else -> if (accType == "main Account") "Self" else "Standard"
-            }
-
-            val appSt = if (itemLower.contains("fail") || itemLower.contains("defect") || itemLower.contains("bug")) {
-                ExecutionStatus.FAILED
-            } else {
-                ExecutionStatus.PASSED
-            }
-
-            val ussdSt = if (itemLower.contains("ussd") || itemLower.contains("*334#") || itemLower.contains("*234#")) {
-                ExecutionStatus.PASSED
-            } else {
-                ExecutionStatus.NA
-            }
-
-            val cleanResource = item.replace(Regex("^(verify|test|validate)\\s+", RegexOption.IGNORE_CASE), "")
-                .trim()
-                .take(45)
-
-            val testCase = TestCaseEntity(
-                customId = num.toString(),
+        // Scenario 1: Happy Path / Positive Functional Flow
+        generated.add(
+            TestCaseEntity(
+                customId = "TC-%02d".format(tcIndex++),
                 projectId = targetProjId,
                 suiteId = targetSuiteId,
-                title = "Verify $cleanResource for $purchType ($accType)",
-                description = "ChatGPT AI generated test case for '$item' within scope of project '$projectName'.",
-                preconditions = "Active Safaricom SIM 1 connected to core; $accType configured for $projectName.",
+                title = "Verify Successful $primarySubject with Valid Inputs",
+                scenario = "Happy Path / Positive Flow",
+                description = "Validate end-to-end user journey for $primarySubject under normal operating conditions. Ensures proper authorization, backend transaction processing, wallet deduction/credit, and immediate confirmation receipt.",
+                preconditions = "Active subscriber account in good standing; sufficient wallet balance; device connected to telecom network.",
                 platform = targetPlatform,
                 channel = if (targetPlatform == PlatformType.MERCHANT) ChannelType.MERCHANT_APP else ChannelType.CONSUMER_APP,
-                priority = Priority.HIGH,
-                testType = TestType.FUNCTIONAL,
-                accountType = accType,
-                purchaseType = purchType,
-                location = "Safaricom SIM 1",
-                resource = cleanResource,
+                priority = Priority.CRITICAL,
+                testType = TestType.SMOKE,
+                steps = listOf(
+                    TestStep(1, "Launch application/channel and access '$primarySubject' menu", "Interface loads smoothly presenting all required fields"),
+                    TestStep(2, "Enter valid required parameters and review verification prompt", "Summary prompt displays correct recipient/quota and fee breakdown"),
+                    TestStep(3, "Authorize transaction with 4-digit PIN or biometrics", "Transaction authorizes in < 2 seconds; receipt issued and balance updated")
+                ),
                 ussdStatus = ExecutionStatus.UNTESTED,
                 appStatus = ExecutionStatus.UNTESTED,
                 status = ExecutionStatus.UNTESTED,
                 remark = "",
-                steps = listOf(
-                    TestStep(1, "Access $projectName portal and navigate to '$cleanResource'", "Portal loads parameters successfully"),
-                    TestStep(2, "Submit '$cleanResource' request under $accType ($purchType)", "Validation checks pass; authorization requested"),
-                    TestStep(3, "Authorize transaction with PIN/biometrics", "System returns confirmation receipt and updates balance")
-                ),
                 createdBy = creatorEmail,
                 isActive = true
             )
-            generated.add(testCase)
+        )
+
+        // Scenario 2: Negative Validation / Invalid Input Handling
+        generated.add(
+            TestCaseEntity(
+                customId = "TC-%02d".format(tcIndex++),
+                projectId = targetProjId,
+                suiteId = targetSuiteId,
+                title = "Verify Form Validation & Error Handling on Malformed Input",
+                scenario = "Negative Validation",
+                description = "Verify client-side and server-side validation error handling when mandatory parameters (e.g. invalid recipient syntax, zero value, empty fields) are submitted for $primarySubject.",
+                preconditions = "Application launched on test device; input interface for $primarySubject is active.",
+                platform = targetPlatform,
+                channel = if (targetPlatform == PlatformType.MERCHANT) ChannelType.MERCHANT_APP else ChannelType.CONSUMER_APP,
+                priority = Priority.HIGH,
+                testType = TestType.FUNCTIONAL,
+                steps = listOf(
+                    TestStep(1, "Open input screen for '$primarySubject'", "Input fields displayed with mandatory indicators"),
+                    TestStep(2, "Input invalid parameters (e.g. non-numeric phone number, negative amount) and tap Submit", "Validation engine triggers immediately"),
+                    TestStep(3, "Inspect user feedback and error messages", "Descriptive inline error displayed: 'Please check your input'; submission blocked without charge")
+                ),
+                ussdStatus = ExecutionStatus.UNTESTED,
+                appStatus = ExecutionStatus.UNTESTED,
+                status = ExecutionStatus.UNTESTED,
+                remark = "",
+                createdBy = creatorEmail,
+                isActive = true
+            )
+        )
+
+        // Scenario 3: Boundary & Limit Constraints
+        generated.add(
+            TestCaseEntity(
+                customId = "TC-%02d".format(tcIndex++),
+                projectId = targetProjId,
+                suiteId = targetSuiteId,
+                title = "Verify Transaction Lower and Upper Boundary Limits",
+                scenario = "Boundary & Limits",
+                description = "Ensure system enforces minimum allowable limit (e.g. KES 10.00) and maximum single transaction/daily ceiling cap (e.g. KES 250,000.00) for $primarySubject.",
+                preconditions = "Account configured under standard regulatory tariff band.",
+                platform = targetPlatform,
+                channel = if (targetPlatform == PlatformType.MERCHANT) ChannelType.MERCHANT_APP else ChannelType.CONSUMER_APP,
+                priority = Priority.HIGH,
+                testType = TestType.BOUNDARY,
+                steps = listOf(
+                    TestStep(1, "Enter transaction value below minimum threshold (e.g. KES 0.00)", "System blocks action: 'Amount must be at least KES 10.00'"),
+                    TestStep(2, "Enter transaction value exceeding maximum daily ceiling (e.g. KES 300,000.00)", "System prompts: 'Transaction exceeds allowable daily limit'"),
+                    TestStep(3, "Enter exactly allowable upper limit (KES 250,000.00)", "System proceeds to authorization modal without restriction")
+                ),
+                ussdStatus = ExecutionStatus.UNTESTED,
+                appStatus = ExecutionStatus.UNTESTED,
+                status = ExecutionStatus.UNTESTED,
+                remark = "",
+                createdBy = creatorEmail,
+                isActive = true
+            )
+        )
+
+        // Scenario 4: Security, Authentication & PIN Lockout
+        generated.add(
+            TestCaseEntity(
+                customId = "TC-%02d".format(tcIndex++),
+                projectId = targetProjId,
+                suiteId = targetSuiteId,
+                title = "Verify Security Gating and Account Lockout on Invalid PIN",
+                scenario = "Security & Auth",
+                description = "Verify security safeguards when wrong PIN or expired credentials are used during $primarySubject. Ensures brute force protection locks account after 3 attempts.",
+                preconditions = "Active user session ready at PIN authorization screen.",
+                platform = targetPlatform,
+                channel = if (targetPlatform == PlatformType.MERCHANT) ChannelType.MERCHANT_APP else ChannelType.CONSUMER_APP,
+                priority = Priority.CRITICAL,
+                testType = TestType.SECURITY,
+                steps = listOf(
+                    TestStep(1, "Proceed with $primarySubject to PIN entry prompt", "Secure PIN dialog renders with masked characters"),
+                    TestStep(2, "Enter incorrect PIN on attempts 1 and 2", "System warns: 'Wrong PIN. 1 attempt remaining before lockout'"),
+                    TestStep(3, "Enter incorrect PIN on attempt 3", "System locks session for 30 minutes with security SMS notification; no funds moved")
+                ),
+                ussdStatus = ExecutionStatus.UNTESTED,
+                appStatus = ExecutionStatus.UNTESTED,
+                status = ExecutionStatus.UNTESTED,
+                remark = "",
+                createdBy = creatorEmail,
+                isActive = true
+            )
+        )
+
+        // Scenario 5: Exception, Radio Drop & Rollback Integrity
+        generated.add(
+            TestCaseEntity(
+                customId = "TC-%02d".format(tcIndex++),
+                projectId = targetProjId,
+                suiteId = targetSuiteId,
+                title = "Verify Network Drop / Timeout and Rollback Idempotency",
+                scenario = "Exception & Recovery",
+                description = "Simulate radio connection drop or gateway 504 timeout mid-flight during $primarySubject processing. Verifies system idempotency and ensures no duplicate deduction occurs.",
+                preconditions = "Proxy or network emulator configured to inject 100% packet loss at transaction confirmation.",
+                platform = targetPlatform,
+                channel = if (targetPlatform == PlatformType.MERCHANT) ChannelType.MERCHANT_APP else ChannelType.CONSUMER_APP,
+                priority = Priority.HIGH,
+                testType = TestType.PERFORMANCE,
+                steps = listOf(
+                    TestStep(1, "Authorize $primarySubject and simulate sudden network loss", "App displays reconnecting state with loading indicator"),
+                    TestStep(2, "Restore network connectivity after 10 seconds", "System queries transaction state engine to avoid duplicate charge"),
+                    TestStep(3, "Verify account balance and transaction statement", "Ledger remains balanced; user notified: 'Transaction failed or reversed'")
+                ),
+                ussdStatus = ExecutionStatus.UNTESTED,
+                appStatus = ExecutionStatus.UNTESTED,
+                status = ExecutionStatus.UNTESTED,
+                remark = "",
+                createdBy = creatorEmail,
+                isActive = true
+            )
+        )
+
+        // Scenario 6: Notification, Callback & Audit Receipts
+        generated.add(
+            TestCaseEntity(
+                customId = "TC-%02d".format(tcIndex++),
+                projectId = targetProjId,
+                suiteId = targetSuiteId,
+                title = "Verify SMS Notification Receipt & Transaction Reference Code",
+                scenario = "Notification & Audit",
+                description = "Validate customer SMS confirmation delivery, syntax of the 10-character alphanumeric transaction receipt code (e.g. 'SDG7894523'), and timestamp logging for $primarySubject.",
+                preconditions = "Phone registered on network with active SMS gateway reception.",
+                platform = targetPlatform,
+                channel = if (targetPlatform == PlatformType.MERCHANT) ChannelType.MERCHANT_APP else ChannelType.CONSUMER_APP,
+                priority = Priority.MEDIUM,
+                testType = TestType.FUNCTIONAL,
+                steps = listOf(
+                    TestStep(1, "Execute successful $primarySubject transaction", "Confirmation screen presents receipt reference"),
+                    TestStep(2, "Inspect SMS received in device inbox within 5 seconds", "Message contains unique receipt ID, exact amount, date/time, and remaining balance"),
+                    TestStep(3, "Cross-check receipt code against core database records", "Database audit log matches SMS receipt code with matching timestamp")
+                ),
+                ussdStatus = ExecutionStatus.UNTESTED,
+                appStatus = ExecutionStatus.UNTESTED,
+                status = ExecutionStatus.UNTESTED,
+                remark = "",
+                createdBy = creatorEmail,
+                isActive = true
+            )
+        )
+
+        // Additional user-provided requirements if user listed more than 1 item
+        if (userItems.size > 1) {
+            for (idx in 1 until userItems.size) {
+                val item = userItems[idx]
+                generated.add(
+                    TestCaseEntity(
+                        customId = "TC-%02d".format(tcIndex++),
+                        projectId = targetProjId,
+                        suiteId = targetSuiteId,
+                        title = "Verify Functional Requirement: $item",
+                        scenario = "Requirement Scope",
+                        description = "Validate specific user requirement: '$item' specified in scope for project '$projectName'. Ensures accurate behavior, authorization, and state integrity.",
+                        preconditions = "Active user account with permissions for $item.",
+                        platform = targetPlatform,
+                        channel = if (targetPlatform == PlatformType.MERCHANT) ChannelType.MERCHANT_APP else ChannelType.CONSUMER_APP,
+                        priority = Priority.HIGH,
+                        testType = TestType.FUNCTIONAL,
+                        steps = listOf(
+                            TestStep(1, "Access feature module for '$item'", "Feature interface renders expected options"),
+                            TestStep(2, "Execute action for '$item' with valid parameters", "Action processed by backend"),
+                            TestStep(3, "Verify outcome and persistent state", "State updated accurately; success response verified")
+                        ),
+                        ussdStatus = ExecutionStatus.UNTESTED,
+                        appStatus = ExecutionStatus.UNTESTED,
+                        status = ExecutionStatus.UNTESTED,
+                        remark = "",
+                        createdBy = creatorEmail,
+                        isActive = true
+                    )
+                )
+            }
         }
 
         return generated

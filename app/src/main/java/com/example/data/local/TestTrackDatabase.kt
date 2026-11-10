@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
         TestExecutionEntity::class,
         DefectEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)

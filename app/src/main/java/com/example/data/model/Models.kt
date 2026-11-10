@@ -139,6 +139,7 @@ data class TestCaseEntity(
     val projectId: Long,
     val suiteId: Long,
     val title: String,
+    val scenario: String = "Positive Flow",
     val description: String,
     val preconditions: String,
     val platform: PlatformType,
